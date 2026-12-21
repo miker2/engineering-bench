@@ -12,7 +12,18 @@ PIVOT = (300.0, 240.0)
 FILL = {"white": (235, 238, 240), "green": (40, 200, 60)}
 
 
-def frame(angle_deg, kind="flag", color="white", seed=0):
+def draw_arms(d, centre, angle_deg, n, colour, lengths=(95, 80, 90, 85)):
+    """A horn with n arms round a hub with a dark screw."""
+    cx, cy = centre
+    for k in range(n):
+        a = math.radians(angle_deg + k * 360 / n)
+        d.line([(cx, cy), (cx + math.cos(a) * lengths[k], cy + math.sin(a) * lengths[k])],
+               fill=colour, width=16)
+    d.ellipse([cx - 16, cy - 16, cx + 16, cy + 16], fill=colour)
+    d.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=(10, 10, 10))
+
+
+def frame(angle_deg, kind="flag", color="white", seed=0, arms=4):
     """A 640x480 frame: wood-ish noise, a static white label, and the marker at angle_deg."""
     rng = np.random.default_rng(seed)
     base = np.zeros((480, 640, 3))
@@ -26,7 +37,10 @@ def frame(angle_deg, kind="flag", color="white", seed=0):
     ux, uy = math.cos(a), math.sin(a)          # along the marker
     nx, ny = -uy, ux                           # across it
     cx, cy = PIVOT
-    if kind == "flag":
+    if kind == "arms":
+        draw_arms(d, (520, 330), 20, 4, FILL[color])   # a second servo's horn that doesn't move
+        draw_arms(d, PIVOT, angle_deg, arms, FILL[color])
+    elif kind == "flag":
         pts = [(cx + nx * 14 - ux * 12, cy + ny * 14 - uy * 12),
                (cx - nx * 14 - ux * 12, cy - ny * 14 - uy * 12),
                (cx - nx * 14 + ux * 90, cy - ny * 14 + uy * 90),
@@ -59,6 +73,26 @@ class AngleTests(unittest.TestCase):
     def test_dim_pair_marks(self):
         self.check_angles(MarkerSpec("pair", "white"), "pair")
 
+    def check_arms(self, n):
+        spec = MarkerSpec("arms", "green", arms=n)
+        meter = AngleMeter(spec, PIVOT, radius=110)
+        for angle in (-50, -20, 0, 15, 40, 55):
+            got = meter.raw(frame(angle, "arms", "green", seed=angle + 300, arms=n))
+            self.assertIsNotNone(got, angle)
+            self.assertLess(abs(wrap_near(got, angle, spec.period) - angle), 3, (n, angle, got))
+
+    def test_cross_horn(self):
+        self.check_arms(4)
+
+    def test_three_arm_horn(self):
+        self.check_arms(3)
+
+    def test_cross_unwraps_past_90(self):
+        meter = AngleMeter(MarkerSpec("arms", "green", arms=4), PIVOT, radius=110)
+        readings = [meter.measure([frame(a, "arms", "green", seed=a)], max_jump=25)
+                    for a in range(0, 211, 15)]
+        self.assertLess(abs(readings[-1] - 210), 3)
+
     def test_unwraps_past_180(self):
         spec = MarkerSpec("pair")
         meter = AngleMeter(spec, PIVOT, radius=110)
@@ -73,8 +107,8 @@ class AngleTests(unittest.TestCase):
 
 
 class LocateTests(unittest.TestCase):
-    def frames(self, kind, color="white"):
-        return [frame(a, kind, color, seed=i) for i, a in enumerate((40, 65, 90, 115, 140))]
+    def frames(self, kind, color="white", arms=4, angles=(40, 65, 90, 115, 140)):
+        return [frame(a, kind, color, seed=i, arms=arms) for i, a in enumerate(angles)]
 
     def test_finds_flag_pivot(self):
         loc = find_shaft(self.frames("flag"), MarkerSpec("flag"))
@@ -87,6 +121,17 @@ class LocateTests(unittest.TestCase):
 
     def test_finds_disk_centre_despite_uneven_marks(self):
         loc = find_shaft(self.frames("pair"), MarkerSpec("pair"))
+        self.assertLess(math.dist(loc.center, PIVOT), 4, loc.center)
+
+    def test_finds_cross_hub_when_end_positions_look_alike(self):
+        # 0 and 90 deg look the same for a cross; the other servo's horn is still.
+        frames = self.frames("arms", "green", 4, angles=(0, 22, 45, 68, 90))
+        loc = find_shaft(frames, MarkerSpec("arms", "green", arms=4))
+        self.assertLess(math.dist(loc.center, PIVOT), 4, loc.center)
+        self.assertTrue(loc.static[347, 567])  # an arm of the other horn is marked static
+
+    def test_finds_three_arm_hub(self):
+        loc = find_shaft(self.frames("arms", "green", 3), MarkerSpec("arms", "green", arms=3))
         self.assertLess(math.dist(loc.center, PIVOT), 4, loc.center)
 
     def test_nothing_moving(self):

@@ -30,6 +30,7 @@ class Settings:
     settle_s: float = 0.3         # wait after each step before measuring
     stall_deg: float = 2.0        # less than this over 4 steps looks like an end stop
     resume_deg: float = 3.0       # more than this while confirming means it wasn't
+    confirm_us: int = 60          # how far past an apparent stop to probe before believing it
     max_jump_deg: float = 25.0    # readings that jump further are re-measured
     sweeps: int = 2               # slow up-and-down sweeps for the gear check
     smooth_cycles: int = 2        # smooth limit-to-limit-and-back sweeps (0 to skip)
@@ -136,11 +137,18 @@ class RangeTest:
         return us, points, reason
 
     def _confirm_stop(self, us, direction, points):
-        """A few more steps: True if the horn stays put (a real stop)."""
+        """Probe further out: True if the horn stays put (a real stop).
+
+        Probes 1-3 steps out, then on to confirm_us, so a sluggish band (e.g. a
+        worn potentiometer) isn't mistaken for the end stop.
+        """
         s = self.settings
         plateau = points[-1][1]
-        for _ in range(3):
-            us += direction * s.step_us
+        start = us
+        offsets = sorted({k * s.step_us for k in (1, 2, 3)} | {s.confirm_us})
+        offsets = [o for o in offsets if o <= max(s.confirm_us, 3 * s.step_us)]
+        for offset in offsets:
+            us = start + direction * offset
             if not LIMIT_MIN_US <= us <= LIMIT_MAX_US:
                 break
             angle = self._measure_at(us)

@@ -17,15 +17,23 @@ class MarkerSpec:
 
     kind "pair": two opposite marks (e.g. on a disk); the angle repeats every 180 deg.
     kind "flag": one flag or horn arm; the angle repeats every 360 deg.
+    kind "arms": a horn with `arms` evenly spaced arms (a cross is 4, a star 3);
+                 the angle repeats every 360/arms deg.
     """
     kind: str = "flag"
     color: str = "white"   # "white" or "green"
     white: float = 185     # brightness a white marker pixel must exceed
     green: float = 30      # how much greener than red/blue a green pixel must be
+    arms: int = 4          # number of arms, for kind "arms"
 
     @property
     def period(self):
-        return 180 if self.kind == "pair" else 360
+        return {"pair": 180, "arms": 360 / self.arms}.get(self.kind, 360)
+
+    @property
+    def symmetry(self):
+        """How many times the angle repeats in a turn."""
+        return round(360 / self.period)
 
     def mask(self, img):
         """Pixels that look like the marker."""
@@ -62,16 +70,17 @@ def wrap_near(angle, reference, period):
 def find_shaft(frames, spec):
     """Find the output shaft from frames taken at different servo positions.
 
-    The frames should span a decent arc (e.g. 1100-1900 us), first and last
-    the furthest apart. Whatever moves between them is the marker.
+    The frames should span a decent arc (e.g. 1100-1900 us) in several steps.
+    Whatever moves between them is the marker.
     """
     masks = [spec.mask(f) for f in frames]
     h, w = masks[0].shape
     ys, xs = np.mgrid[:h, :w]
     chosen = []
     for k, mask in enumerate(masks):
-        other = masks[-1] if k < len(masks) // 2 else masks[0]  # the furthest position
-        changed = mask & ~other
+        # Compare with the frame that differs most (for a symmetric horn, the
+        # furthest position can look the same as this one).
+        changed = max((mask & ~o for o in masks), key=np.count_nonzero)
         labels, n = ndimage.label(mask)
         if n == 0:
             raise LocateError("no marker-coloured pixels in view; check the colour setting and lighting")
@@ -87,6 +96,8 @@ def find_shaft(frames, spec):
     cents = np.array([(xs[m].mean(), ys[m].mean()) for m in chosen])
     if spec.kind == "pair":
         cx, cy = _lines_meeting_point(chosen, cents, xs, ys)
+    elif spec.kind == "arms":
+        cx, cy = _hub_centre(chosen)
     else:
         cx, cy = _circle_centre(cents)
     reach = max(float(np.hypot(xs[m] - cx, ys[m] - cy).max()) for m in chosen)
@@ -115,6 +126,22 @@ def _lines_meeting_point(chosen, cents, xs, ys):
     if miss > 12:
         raise LocateError(f"the marks' lines don't meet at one point (off by {miss:.0f} px)")
     return centre
+
+
+def _hub_centre(chosen):
+    """A symmetric horn's centre hardly moves, so a circle fit can't find the
+    shaft. The arms sweep across the frames; only the hub stays covered in all
+    of them."""
+    hub = np.logical_and.reduce(chosen)
+    labels, n = ndimage.label(hub)
+    if n == 0:
+        raise LocateError("no part of the horn stayed put; is it a horn with arms round a hub?")
+    sizes = ndimage.sum(hub, labels, range(1, n + 1))
+    biggest = labels == int(np.argmax(sizes)) + 1
+    if sizes.max() < 20:
+        raise LocateError("couldn't find the horn's hub; is the horn fixed to the shaft?")
+    cy, cx = ndimage.center_of_mass(biggest)
+    return cx, cy
 
 
 def _circle_centre(points):
@@ -167,6 +194,8 @@ class AngleMeter:
             mask &= r > self.radius * 0.4
         if self.static is not None:
             mask &= ~self.static
+        if self.spec.kind == "arms":
+            outer = r > self.radius * 0.3  # the hub says nothing about the angle
         labels, n = ndimage.label(mask)
         if n == 0:
             return None
@@ -181,14 +210,20 @@ class AngleMeter:
         if not keep:
             return None
         marker = np.isin(labels, keep)
+        if self.spec.kind == "arms":
+            marker_for_angle = marker & outer
+        else:
+            marker_for_angle = marker
         if self.static is None:
             # Remember everything else marker-like in view, slightly enlarged,
             # so it can't merge with the marker when they overlap.
             self.static = ndimage.binary_dilation(mask & ~marker, iterations=3)
-        theta = np.arctan2(ys[marker] - self.cy, xs[marker] - self.cx)
-        if self.spec.kind == "pair":  # both marks give the same doubled angle
-            return math.degrees(math.atan2(np.sin(2 * theta).sum(), np.cos(2 * theta).sum()) / 2)
-        return math.degrees(math.atan2(np.sin(theta).sum(), np.cos(theta).sum()))
+        if not marker_for_angle.any():
+            return None
+        theta = np.arctan2(ys[marker_for_angle] - self.cy, xs[marker_for_angle] - self.cx)
+        # With n-fold symmetry every arm gives the same angle times n.
+        n = self.spec.symmetry
+        return math.degrees(math.atan2(np.sin(n * theta).sum(), np.cos(n * theta).sum()) / n)
 
     def measure(self, frames, max_jump=None):
         """Median angle over the frames, unwrapped against the last reading.

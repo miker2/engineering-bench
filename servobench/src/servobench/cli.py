@@ -17,8 +17,9 @@ from .vision import LocateError, MarkerSpec, draw_location
 
 
 def range_command(args):
-    spec = MarkerSpec(kind=args.marker, color=args.color, white=args.white)
-    settings = Settings(step_us=args.step, smooth_cycles=args.smooth_cycles,
+    spec = MarkerSpec(kind=args.marker, arms=args.arms, color=args.color, white=args.white)
+    settings = Settings(step_us=args.step, confirm_us=args.confirm_us,
+                        smooth_cycles=args.smooth_cycles,
                         smooth_leg_s=args.smooth_seconds)
     center = None if args.center == "auto" else tuple(float(v) for v in args.center.split(","))
     camera = Camera(args.camera)
@@ -58,9 +59,11 @@ def main(argv=None):
                        description="Find a servo's real range of motion with the camera, check "
                                    "its gears, and record it all as H.264.")
     r.add_argument("--servo", type=int, choices=(1, 2), required=True)
-    r.add_argument("--marker", choices=("pair", "flag"), required=True,
+    r.add_argument("--marker", choices=("pair", "flag", "arms"), required=True,
                    help="pair: two opposite marks (angle repeats every 180 deg); "
-                        "flag: one flag or horn arm")
+                        "flag: one flag or horn arm; arms: a horn with --arms evenly "
+                        "spaced arms (angle repeats every 360/arms deg)")
+    r.add_argument("--arms", type=int, default=4, help="number of horn arms for --marker arms")
     r.add_argument("--color", choices=("white", "green"), default="white", help="marker colour")
     r.add_argument("--white", type=float, default=185,
                    help="brightness (0-255) a white marker must exceed; raise it if the "
@@ -70,6 +73,9 @@ def main(argv=None):
     r.add_argument("--radius", type=float, default=None, help="how far from the shaft to look (px)")
     r.add_argument("--label", default="", help="name for the recording, e.g. hs311")
     r.add_argument("--step", type=int, default=20, help="microseconds per step")
+    r.add_argument("--confirm-us", type=int, default=60,
+                   help="how far past an apparent end stop to probe before believing it "
+                        "(raise it, e.g. 200, if a servo has a sluggish band)")
     r.add_argument("--smooth-cycles", type=int, default=2,
                    help="smooth limit-to-limit-and-back sweeps at the end (0 to skip)")
     r.add_argument("--smooth-seconds", type=float, default=4.0,
