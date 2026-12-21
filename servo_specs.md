@@ -13,8 +13,8 @@ test (`servo_range_test.py`).
 | Futaba S9303 | Analog (secondary) | 1520 µs (Futaba default; not model-specific) | Not found | Not found | Discontinued; no datasheet found. We'll measure its range |
 | Futaba S9252 | Digital, coreless | 1520 µs (secondary) | 1120–1920 µs → 90° (secondary) | Not found | **4.8 V only.** Standard servo, not the 760 µs tail type (that's the S9251/S9256) |
 | HPI SX-1 | ? | ? | ? | **Measured: 520–2480 µs, ~210°; healthy (backlash 2.0°, repeatability 2.8°)** | Model still unidentified, but it works at 5 V. An early run looked faulty only because its horn hit the next servo's |
-| Hitec HS-65HB | Analog, Karbonite gears | 1500 µs (datasheet) | 1100–1900 µs → 80° (datasheet) | 610–2360 µs → 189° (secondary) | Clockwise from 1500 to 1900 µs |
-| Hitec HS-81 | Analog | 1500 µs (datasheet) | 1100–1900 µs → 80° (datasheet) | 640–2250 µs → 165° (secondary) | Clockwise from 1500 to 1900 µs |
+| Hitec HS-65HB | Analog, Karbonite gears | 1500 µs (datasheet) | 1100–1900 µs → 80° (datasheet) | 610–2360 µs → 189° (secondary). **Measured: 610–2360 µs, ~190°; damaged: a missing gear tooth (felt by hand), and motion below ~1100 µs got jerky between runs** | Clockwise from 1500 to 1900 µs. Ours needs a new gear set |
+| Hitec HS-81 | Analog | 1500 µs (datasheet) | 1100–1900 µs → 80° (datasheet) | 640–2250 µs → 165° (secondary). **Measured: 750–2300 µs, ~160°; healthy (backlash 1.6°, repeatability 3.4°)** | Clockwise from 1500 to 1900 µs |
 
 ## What this means for testing
 
