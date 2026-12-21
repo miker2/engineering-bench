@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass
 from .arduino import CENTRE_US, LIMIT_MAX_US, LIMIT_MIN_US
 from .vision import AngleMeter, find_shaft
 
-LOCATE_POSITIONS_US = [1100, 1300, 1500, 1700, 1900]  # within every servo's rated range
+LOCATE_POSITIONS_US = list(range(1100, 1901, 100))  # within every servo's rated range
 
 
 @dataclass

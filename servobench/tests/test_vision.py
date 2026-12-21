@@ -37,7 +37,9 @@ def frame(angle_deg, kind="flag", color="white", seed=0, arms=4, label_near=Fals
     ux, uy = math.cos(a), math.sin(a)          # along the marker
     nx, ny = -uy, ux                           # across it
     cx, cy = PIVOT
-    if label_near:  # a white label just above the shaft, which the horn passes over
+    if label_near == "side":  # a static white object the flag's edge touches at -90 deg
+        d.rectangle([PIVOT[0] + 10, PIVOT[1] - 80, PIVOT[0] + 45, PIVOT[1] - 40], fill=(240, 240, 240))
+    elif label_near:  # a white label just above the shaft, which the horn passes over
         d.rectangle([PIVOT[0] - 12, PIVOT[1] - 70, PIVOT[0] + 12, PIVOT[1] - 50], fill=(240, 240, 240))
     if kind == "arms":
         draw_arms(d, (520, 330), 20, 4, FILL[color])   # a second servo's horn that doesn't move
@@ -155,6 +157,13 @@ class LocateTests(unittest.TestCase):
         for angle in (60, 90, 120):
             got = meter.raw(frame(angle, "arms", "white", seed=angle, arms=2, label_near=True))
             self.assertLess(abs(wrap_near(got, angle, 180) - angle), 3, (angle, got))
+
+    def test_flag_touching_a_static_object(self):
+        spec = MarkerSpec("flag")
+        angles = range(-130, -49, 10)  # 9 positions, like the real test; a few touch the static block
+        frames = [frame(a, "flag", seed=i, label_near="side") for i, a in enumerate(angles)]
+        loc = find_shaft(frames, spec)
+        self.assertLess(math.dist(loc.center, PIVOT), 4, loc.center)
 
     def test_nothing_moving(self):
         with self.assertRaises(LocateError):

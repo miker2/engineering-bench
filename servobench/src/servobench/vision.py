@@ -76,11 +76,20 @@ def find_shaft(frames, spec):
     masks = [spec.mask(f) for f in frames]
     h, w = masks[0].shape
     ys, xs = np.mgrid[:h, :w]
+    # Things marker-like in every frame (labels, screws, a shiny plate) don't
+    # move, so drop them before choosing what moved, or a horn touching one
+    # in some frame would be taken together with it. A horn with 3+ arms
+    # keeps them: its hub is in every frame and is how its shaft is found.
+    if not (spec.kind == "arms" and spec.arms >= 3):
+        always = ndimage.binary_dilation(np.logical_and.reduce(masks), iterations=3)
+        candidates = [m & ~always for m in masks]
+    else:
+        candidates = masks
     chosen = []
-    for k, mask in enumerate(masks):
+    for k, mask in enumerate(candidates):
         # Compare with the frame that differs most (for a symmetric horn, the
         # furthest position can look the same as this one).
-        changed = max((mask & ~o for o in masks), key=np.count_nonzero)
+        changed = max((mask & ~o for o in candidates), key=np.count_nonzero)
         labels, n = ndimage.label(mask)
         if n == 0:
             raise LocateError("no marker-coloured pixels in view; check the colour setting and lighting")
@@ -101,7 +110,18 @@ def find_shaft(frames, spec):
     elif spec.kind == "arms":
         cx, cy = _hub_centre(chosen)
     else:
-        cx, cy = _circle_centre(cents)
+        try:
+            cx, cy = _circle_centre(cents)
+        except LocateError as e:
+            # Part of the flag was hidden in some frames (where it lay over a
+            # static object), which moves its centre. Use the hub, or the arm's axis.
+            try:
+                cx, cy = _attached_hub_centre(masks, chosen)
+            except LocateError:
+                try:
+                    cx, cy = _lines_meeting_point(chosen, cents, xs, ys)
+                except LocateError:
+                    raise e from None
     reach = max(float(np.hypot(xs[m] - cx, ys[m] - cy).max()) for m in chosen)
     # Static: marker-like things that never move (labels, screws), to ignore.
     # Anything in every frame counts, even if it touched the horn in some
@@ -154,6 +174,7 @@ def _hub_centre(chosen):
 
 def _circle_centre(points):
     """A flag's centre swings round the shaft: fit a circle through it."""
+    points = np.asarray(points, dtype=float)
     A = np.column_stack([points[:, 0], points[:, 1], np.ones(len(points))])
     D, E, F = np.linalg.lstsq(A, -(points[:, 0] ** 2 + points[:, 1] ** 2), rcond=None)[0]
     cx, cy = -D / 2, -E / 2
@@ -162,6 +183,22 @@ def _circle_centre(points):
     if not 5 < rad < 300 or error > 8:
         raise LocateError(f"couldn't fit the flag's rotation (radius {rad:.0f} px, "
                           f"error {error:.0f} px); is the marker clearly visible?")
+    return cx, cy
+
+
+def _attached_hub_centre(masks, chosen):
+    """The centre of the part that's in every frame and touches the moving
+    arm in every frame: the horn's hub. Static objects the arm passes over
+    touch it in only some frames."""
+    always = np.logical_and.reduce(masks)
+    labels, n = ndimage.label(always)
+    near = [ndimage.binary_dilation(c, iterations=4) for c in chosen]
+    hubs = [i for i in range(1, n + 1)
+            if all((near_c & (labels == i)).any() for near_c in near)]
+    if not hubs:
+        raise LocateError("no hub found")
+    hub = ndimage.binary_fill_holes(np.isin(labels, hubs))
+    cy, cx = ndimage.center_of_mass(hub)
     return cx, cy
 
 
