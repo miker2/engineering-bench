@@ -1,0 +1,21 @@
+# Serves a Raspberry Pi camera as raw H.264 over TCP, for camstream to add as
+# tcp://<pi>:<port>. Install as a user service (see README.md).
+[Unit]
+Description=Pi camera H.264 stream over TCP
+After=network-online.target
+
+[Service]
+# Defaults; override in ~/.config/picam/stream.env
+Environment=WIDTH=640 HEIGHT=480 FPS=30 PORT=8888 EXTRA=
+EnvironmentFile=-%h/.config/picam/stream.env
+# --listen serves one viewer and exits when it leaves; systemd starts it again.
+# --inline and a short intra period let a new viewer start decoding quickly.
+ExecStart=/usr/bin/rpicam-vid --nopreview --timeout 0 \
+    --width ${WIDTH} --height ${HEIGHT} --framerate ${FPS} \
+    --codec h264 --inline --intra ${FPS} --flush \
+    --listen --output tcp://0.0.0.0:${PORT} $EXTRA
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=default.target

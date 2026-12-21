@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .config import mask_url
 
-URL_SCHEMES = ("rtsp", "rtsps", "http", "https", "rtmp")
+URL_SCHEMES = ("rtsp", "rtsps", "http", "https", "rtmp", "tcp")  # tcp: raw H.264, e.g. from rpicam-vid
 _FORMAT_LINE = re.compile(r"(Raw|Compressed)\s*:\s*(\S+)\s*:[^:]*:\s*(.*)$")
 
 

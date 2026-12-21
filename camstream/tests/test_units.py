@@ -65,6 +65,16 @@ class FfmpegTests(unittest.TestCase):
         self.assertNotIn("file", whitelist)
         self.assertIn("-rtsp_transport", cmd)
 
+    def test_raw_h264_over_tcp(self):
+        s = Source(id="u", kind="url", name="picam", url="tcp://pi:8888")
+        check_url(s.url)
+        cmd = ffmpeg.live_mjpeg(s, Options(fps=90))
+        i = cmd.index("-i")
+        self.assertEqual(cmd[i - 4:i], ["-f", "h264", "-framerate", "90"])
+        self.assertNotIn("-r", cmd)  # no output rate: keep every frame as it arrives
+        default = ffmpeg.live_mjpeg(s, Options())
+        self.assertEqual(default[default.index("-framerate") + 1], str(ffmpeg.RAW_H264_FPS))
+
     def test_recorder_keeps_every_frame(self):
         cmd = ffmpeg.h264_from_jpegs(Path("/tmp/x.mp4"))
         self.assertEqual(cmd[cmd.index("-framerate") + 1], "1000")

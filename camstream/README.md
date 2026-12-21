@@ -1,7 +1,8 @@
 # camstream
 
 Watch, snapshot and record cameras from a browser or a script. It finds local
-USB/V4L2 cameras, and you can add network streams (RTSP, HTTP). It needs only
+USB/V4L2 cameras, and you can add network streams (RTSP, HTTP, or raw H.264 over
+`tcp://`, e.g. a Raspberry Pi camera via [picam](../picam/README.md)). It needs only
 Python 3.9+ and `ffmpeg`.
 
 ## Install and run

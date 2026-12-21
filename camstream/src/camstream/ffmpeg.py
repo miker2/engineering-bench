@@ -1,6 +1,7 @@
 """ffmpeg command lines. Pure functions: nothing here starts a process."""
 
 MJPEG_BOUNDARY = "camstreamframe"
+RAW_H264_FPS = 30  # assumed rate of a tcp:// H.264 stream when none is given
 _NETWORK_PROTOCOLS = "rtsp,rtsps,rtmp,http,https,tcp,tls,udp,rtp,crypto"
 
 
@@ -14,6 +15,10 @@ def _input(source, opts):
     args = ["-protocol_whitelist", _NETWORK_PROTOCOLS, "-fflags", "nobuffer", "-flags", "low_delay"]
     if source.url.startswith("rtsp"):
         args += ["-rtsp_transport", "tcp"]
+    if source.url.startswith("tcp://"):
+        # A bare H.264 stream (e.g. rpicam-vid --listen) carries no timing, so
+        # say what rate it was sent at instead of letting ffmpeg assume 25 fps.
+        return args + ["-f", "h264", "-framerate", str(opts.fps or RAW_H264_FPS), "-i", source.url]
     args += ["-i", source.url]
     if opts.fps:
         args += ["-r", str(opts.fps)]
