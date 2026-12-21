@@ -28,7 +28,14 @@ def range_command(args):
     results_dir.mkdir(parents=True, exist_ok=True)
     name = f"servo-range-SER{args.servo}" + (f"-{args.label}" if args.label else "")
 
+    for servo, _ in args.park:
+        if servo == args.servo:
+            raise RuntimeError(f"can't park SER{servo}: it's the servo under test")
+
     with MotorTester(args.port) as tester, camera.recording(name) as rec:
+        for servo, us in args.park:  # hold other servos still, e.g. clear of the test horn
+            tester.position(servo, us)
+            print(f"Holding SER{servo} at {us} us")
         stem = results_dir / Path(rec["file"]).stem
         print(f"Recording {rec['file']}")
         test = RangeTest(tester, args.servo, camera, spec, settings)
@@ -49,6 +56,15 @@ def range_command(args):
     for k, v in result["summary"].items():
         print(f"  {k}: {v}")
     print(f"Saved {stem}.json and .png; video in ~/Videos/camstream/{rec['file']}")
+
+
+def park_arg(text):
+    """"2:1450" -> (2, 1450)."""
+    try:
+        servo, us = (int(v) for v in text.split(":"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("use SERVO:US, e.g. 2:1450")
+    return servo, us
 
 
 def main(argv=None):
@@ -72,14 +88,18 @@ def main(argv=None):
                    help="shaft position in the image as x,y, or auto (default) to find it")
     r.add_argument("--radius", type=float, default=None, help="how far from the shaft to look (px)")
     r.add_argument("--label", default="", help="name for the recording, e.g. hs311")
-    r.add_argument("--step", type=int, default=20, help="microseconds per step")
-    r.add_argument("--confirm-us", type=int, default=60,
+    r.add_argument("--step", type=int, default=20,
+                   help="microseconds per step; 10 is gentler on micro servos' end stops")
+    r.add_argument("--confirm-us", type=int, default=40,
                    help="how far past an apparent end stop to probe before believing it "
                         "(raise it, e.g. 200, if a servo has a sluggish band)")
     r.add_argument("--smooth-cycles", type=int, default=2,
                    help="smooth limit-to-limit-and-back sweeps at the end (0 to skip)")
     r.add_argument("--smooth-seconds", type=float, default=4.0,
                    help="seconds per limit-to-limit leg of the smooth sweep")
+    r.add_argument("--park", type=park_arg, action="append", default=[], metavar="SERVO:US",
+                   help="hold another servo at a pulse width during the test, e.g. 2:1450 "
+                        "to keep its horn out of the way (repeatable)")
     r.add_argument("--port", default="/dev/ttyUSB0")
     r.add_argument("--camera", default="video4", help="camstream source id")
     r.add_argument("--results", type=Path, default=Path("results"),

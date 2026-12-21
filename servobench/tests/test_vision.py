@@ -23,7 +23,7 @@ def draw_arms(d, centre, angle_deg, n, colour, lengths=(95, 80, 90, 85)):
     d.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=(10, 10, 10))
 
 
-def frame(angle_deg, kind="flag", color="white", seed=0, arms=4):
+def frame(angle_deg, kind="flag", color="white", seed=0, arms=4, label_near=False):
     """A 640x480 frame: wood-ish noise, a static white label, and the marker at angle_deg."""
     rng = np.random.default_rng(seed)
     base = np.zeros((480, 640, 3))
@@ -37,6 +37,8 @@ def frame(angle_deg, kind="flag", color="white", seed=0, arms=4):
     ux, uy = math.cos(a), math.sin(a)          # along the marker
     nx, ny = -uy, ux                           # across it
     cx, cy = PIVOT
+    if label_near:  # a white label just above the shaft, which the horn passes over
+        d.rectangle([PIVOT[0] - 12, PIVOT[1] - 70, PIVOT[0] + 12, PIVOT[1] - 50], fill=(240, 240, 240))
     if kind == "arms":
         draw_arms(d, (520, 330), 20, 4, FILL[color])   # a second servo's horn that doesn't move
         draw_arms(d, PIVOT, angle_deg, arms, FILL[color])
@@ -83,6 +85,9 @@ class AngleTests(unittest.TestCase):
 
     def test_cross_horn(self):
         self.check_arms(4)
+
+    def test_two_arm_bar(self):
+        self.check_arms(2)
 
     def test_three_arm_horn(self):
         self.check_arms(3)
@@ -133,6 +138,23 @@ class LocateTests(unittest.TestCase):
     def test_finds_three_arm_hub(self):
         loc = find_shaft(self.frames("arms", "green", 3), MarkerSpec("arms", "green", arms=3))
         self.assertLess(math.dist(loc.center, PIVOT), 4, loc.center)
+
+    def test_finds_bar_centre_with_screw_over_hub(self):
+        frames = self.frames("arms", "green", 2)
+        loc = find_shaft(frames, MarkerSpec("arms", "green", arms=2))
+        self.assertLess(math.dist(loc.center, PIVOT), 4, loc.center)
+
+    def test_label_the_horn_passes_over_is_static(self):
+        spec = MarkerSpec("arms", "white", arms=2)
+        frames = [frame(a, "arms", "white", seed=i, arms=2, label_near=True)
+                  for i, a in enumerate((50, 70, 90, 110, 130))]  # 90 lies over the label
+        loc = find_shaft(frames, spec)
+        self.assertLess(math.dist(loc.center, PIVOT), 4, loc.center)
+        self.assertTrue(loc.static[int(PIVOT[1] - 60), int(PIVOT[0])])
+        meter = AngleMeter(spec, loc.center, loc.radius, loc.static)
+        for angle in (60, 90, 120):
+            got = meter.raw(frame(angle, "arms", "white", seed=angle, arms=2, label_near=True))
+            self.assertLess(abs(wrap_near(got, angle, 180) - angle), 3, (angle, got))
 
     def test_nothing_moving(self):
         with self.assertRaises(LocateError):

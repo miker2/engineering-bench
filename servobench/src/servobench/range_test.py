@@ -28,7 +28,9 @@ LOCATE_POSITIONS_US = [1100, 1300, 1500, 1700, 1900]  # within every servo's rat
 class Settings:
     step_us: int = 20             # pulse change per measured step
     settle_s: float = 0.3         # wait after each step before measuring
-    stall_deg: float = 2.0        # less than this over 4 steps looks like an end stop
+    stall_deg: float = 2.0        # less than this over stall_steps steps looks like an end stop
+    stall_steps: int = 3          # fewer means less pushing against the stop
+    confirm_steps: int = 2        # extra steps to check an apparent stop is real
     resume_deg: float = 3.0       # more than this while confirming means it wasn't
     confirm_us: int = 60          # how far past an apparent stop to probe before believing it
     max_jump_deg: float = 25.0    # readings that jump further are re-measured
@@ -121,7 +123,8 @@ class RangeTest:
                 continue
             misses = 0
             points.append((us, angle))
-            if len(points) >= 5 and abs(points[-1][1] - points[-5][1]) < s.stall_deg:
+            n = s.stall_steps
+            if len(points) > n and abs(points[-1][1] - points[-1 - n][1]) < s.stall_deg:
                 if self._confirm_stop(us, direction, points):
                     reason = "end stop"
                     break
@@ -139,14 +142,16 @@ class RangeTest:
     def _confirm_stop(self, us, direction, points):
         """Probe further out: True if the horn stays put (a real stop).
 
-        Probes 1-3 steps out, then on to confirm_us, so a sluggish band (e.g. a
-        worn potentiometer) isn't mistaken for the end stop.
+        Probes confirm_steps steps out, then on to confirm_us, so a sluggish
+        band isn't mistaken for the end stop. Every probe pushes against a real
+        stop, so keep these small for delicate servos.
         """
         s = self.settings
         plateau = points[-1][1]
         start = us
-        offsets = sorted({k * s.step_us for k in (1, 2, 3)} | {s.confirm_us})
-        offsets = [o for o in offsets if o <= max(s.confirm_us, 3 * s.step_us)]
+        steps = [k * s.step_us for k in range(1, s.confirm_steps + 1)]
+        offsets = sorted(set(steps) | {s.confirm_us})
+        offsets = [o for o in offsets if o <= max(s.confirm_us, steps[-1] if steps else 0)]
         for offset in offsets:
             us = start + direction * offset
             if not LIMIT_MIN_US <= us <= LIMIT_MAX_US:

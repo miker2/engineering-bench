@@ -113,8 +113,24 @@ Run it from the repo root. It finds the shaft by itself, steps out to each end s
 with slow sweeps, then sweeps smoothly limit to limit twice. Everything is
 recorded as H.264 through camstream. Results go to `results/` (or `--results DIR`): the
 `.json` data, a `.png` chart and a `_locate.jpg` showing where it found the
-shaft. `--marker pair` is for two opposite marks (e.g. a disk), and `flag` is
-for a single arm. The marker can be white or green.
+shaft.
+
+Markers:
+
+| Horn | Options |
+| --- | --- |
+| Single arm or flag | `--marker flag` |
+| Two opposite marks, e.g. on a disk | `--marker pair` |
+| Bar, cross or star | `--marker arms --arms 2` / `4` / `3` |
+
+Add `--color green` for green horns. For white horns, `--white` sets the
+brightness threshold: lower it (e.g. 110) on a dark background.
+
+Useful options:
+- `--park 2:1450` holds the other servo still during the test, e.g. turned
+  so its horn can't hit the one being tested. Keep the horns' sweeps apart.
+- `--confirm-us 200` probes further past an apparent end stop, for servos
+  with a sluggish band.
 
 #### servobench layout
 

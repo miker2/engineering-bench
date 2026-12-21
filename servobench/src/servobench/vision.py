@@ -96,12 +96,19 @@ def find_shaft(frames, spec):
     cents = np.array([(xs[m].mean(), ys[m].mean()) for m in chosen])
     if spec.kind == "pair":
         cx, cy = _lines_meeting_point(chosen, cents, xs, ys)
+    elif spec.kind == "arms" and spec.arms == 2:
+        cx, cy = _lines_meeting_point(chosen, cents, xs, ys)  # a bar: a line through the shaft
     elif spec.kind == "arms":
         cx, cy = _hub_centre(chosen)
     else:
         cx, cy = _circle_centre(cents)
     reach = max(float(np.hypot(xs[m] - cx, ys[m] - cy).max()) for m in chosen)
-    static = np.logical_and.reduce([m & ~c for m, c in zip(masks, chosen)])
+    # Static: marker-like things that never move (labels, screws), to ignore.
+    # Anything in every frame counts, even if it touched the horn in some
+    # frames, except the hub, which is always there too.
+    away_from_hub = np.hypot(xs - cx, ys - cy) > 0.3 * reach
+    static = (np.logical_and.reduce([m & ~c for m, c in zip(masks, chosen)])
+              | (np.logical_and.reduce(masks) & away_from_hub))
     return ShaftLocation(center=(float(cx), float(cy)), radius=reach * 1.2 + 10,
                          static=ndimage.binary_dilation(static, iterations=3),
                          centroids=[tuple(c) for c in cents])
@@ -132,7 +139,8 @@ def _hub_centre(chosen):
     """A symmetric horn's centre hardly moves, so a circle fit can't find the
     shaft. The arms sweep across the frames; only the hub stays covered in all
     of them."""
-    hub = np.logical_and.reduce(chosen)
+    # Fill holes first, so a screw head in the middle counts as hub.
+    hub = np.logical_and.reduce([ndimage.binary_fill_holes(m) for m in chosen])
     labels, n = ndimage.label(hub)
     if n == 0:
         raise LocateError("no part of the horn stayed put; is it a horn with arms round a hub?")
