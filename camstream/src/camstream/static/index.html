@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>camstream</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f6f4; --card: #fff; --line: #ddd; --muted: #666;
+          --accent: #2563eb; --ok: #15803d; --bad: #b91c1c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #18181b; --card: #232327; --line: #3a3a40; --muted: #a1a1aa;
+            --accent: #60a5fa; --ok: #4ade80; --bad: #f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; background: var(--bg); }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px;
+           border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  main { padding: 20px; display: grid; gap: 20px;
+         grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+          overflow: hidden; display: flex; flex-direction: column; }
+  .head { padding: 12px 14px 4px; }
+  .name { font-weight: 600; }
+  .dev { color: var(--muted); font-size: 13px; word-break: break-all; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 14px 12px; align-items: end; }
+  label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 2px; }
+  select, input, button { font: inherit; padding: 5px 8px; border-radius: 6px;
+                          border: 1px solid var(--line); background: var(--bg); color: inherit; }
+  input[type=number] { width: 70px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .view { position: relative; background: #000; aspect-ratio: 4 / 3; display: flex;
+          align-items: center; justify-content: center; color: #aaa; font-size: 14px; }
+  .view img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .status { padding: 8px 14px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line);
+            display: flex; gap: 10px; flex-wrap: wrap; }
+  .status .live { color: var(--ok); font-weight: 600; }
+  .status .error { color: var(--bad); font-weight: 600; }
+  .status a { color: var(--accent); }
+  pre.err { margin: 0; padding: 8px 14px; color: var(--bad); font-size: 12px; white-space: pre-wrap; }
+  form.add { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 20px 20px; }
+  form.add input[name=url] { flex: 1; min-width: 240px; }
+  .empty { padding: 20px; color: var(--muted); }
+  button.rec { border-color: var(--bad); color: var(--bad); }
+  button.rec.on { background: var(--bad); color: #fff; }
+  .status .recording { color: var(--bad); font-weight: 600; }
+  .view .badge { position: absolute; top: 8px; left: 8px; background: var(--bad); color: #fff;
+                 font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 4px; }
+  section.recs { padding: 0 20px 30px; }
+  section.recs h2 { font-size: 16px; margin: 0 0 8px; }
+  table { border-collapse: collapse; width: 100%; background: var(--card);
+          border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  td, th { text-align: left; padding: 6px 12px; border-top: 1px solid var(--line); font-size: 14px; }
+  th { border-top: none; color: var(--muted); font-weight: 500; }
+  td.num { font-variant-numeric: tabular-nums; }
+  td a { color: var(--accent); margin-right: 10px; }
+  td button { padding: 2px 8px; font-size: 13px; }
+  video.player { width: 100%; max-height: 70vh; background: #000; border-radius: 10px; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>camstream</h1>
+  <button id="refresh" title="Look for cameras plugged in since the page loaded">Rescan cameras</button>
+</header>
+<main id="cards"></main>
+<form class="add" id="add">
+  <input name="name" placeholder="Name (optional)">
+  <input name="url" placeholder="Add a network stream: rtsp://user:pass@192.168.1.x/..." required>
+  <button>Add stream</button>
+</form>
+<section class="recs">
+  <h2>Recordings <span class="dev">(H.264 MP4)</span></h2>
+  <video class="player" id="player" controls hidden></video>
+  <div id="recs"></div>
+</section>
+
+<script>
+const cards = document.getElementById('cards');
+const els = {};  // per source id: the elements we update
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  e.append(...kids);
+  return e;
+}
+
+function buildCard(src) {
+  const fmt = el('select'), size = el('select');
+  const fps = el('input', { type: 'number', min: 1, max: 60, placeholder: 'auto' });
+  const quality = el('select');
+  [['High', 3], ['Medium', 5], ['Low', 10]].forEach(([t, v]) =>
+    quality.append(el('option', { value: v }, t)));
+  quality.value = 5;
+
+  const fillSizes = () => {
+    size.replaceChildren(...(src.formats?.[fmt.value] || []).map(s => el('option', { value: s }, s)));
+  };
+  if (src.formats) {
+    Object.keys(src.formats).forEach(f => fmt.append(el('option', { value: f }, f)));
+    fmt.addEventListener('change', fillSizes);
+    fillSizes();
+  }
+
+  const start = el('button', { class: 'primary', onclick: async () => {
+    const opts = { quality: +quality.value };
+    if (src.formats) { opts.format = fmt.value; opts.size = size.value; }
+    if (fps.value) opts.fps = +fps.value;
+    e.state.textContent = 'starting…';
+    try { await api(`/api/streams/${src.id}/start`, { method: 'POST', body: JSON.stringify(opts) }); }
+    catch (err) { alert(err.message); }
+    poll();
+  } }, 'Start');
+  const stop = el('button', { onclick: async () => {
+    await api(`/api/streams/${src.id}/stop`, { method: 'POST' }); poll();
+  } }, 'Stop');
+
+  const rec = el('button', { class: 'rec', title: 'Record the live view to an H.264 MP4', onclick: async () => {
+    const on = rec.classList.contains('on');
+    rec.disabled = true;
+    try {
+      await api(`/api/streams/${src.id}/record/${on ? 'stop' : 'start'}`, { method: 'POST', body: '{}' });
+      if (on) loadRecordings();
+    } catch (err) { alert(err.message); }
+    finally { rec.disabled = false; }
+    poll();
+  } }, 'Record');
+
+  const controls = el('div', { class: 'controls' });
+  if (src.formats) controls.append(el('label', {}, 'Format', fmt), el('label', {}, 'Size', size));
+  controls.append(el('label', {}, 'FPS', fps), el('label', {}, 'Quality', quality), start, stop, rec);
+  if (src.kind === 'url') controls.append(el('button', { onclick: async () => {
+    if (!confirm(`Remove ${src.name}?`)) return;
+    await api(`/api/urls/${src.id}`, { method: 'DELETE' }); load();
+  } }, 'Remove'));
+
+  const view = el('div', { class: 'view' }, 'Stopped');
+  const e = { view, img: null, rec, badge: el('span', { class: 'badge' }), recInfo: el('span', { class: 'recording' }),
+              state: el('span'), info: el('span'), err: el('pre', { class: 'err', hidden: '' }),
+              snap: el('a', { href: `/snapshot/${src.id}.jpg`, target: '_blank' }, 'snapshot'),
+              direct: el('a', { href: `/stream/${src.id}.mjpg`, target: '_blank' }, 'stream URL'),
+              fmt, size, fps, quality };
+  els[src.id] = e;
+  return el('div', { class: 'card' },
+    el('div', { class: 'head' }, el('div', { class: 'name' }, src.name),
+       el('div', { class: 'dev' }, [src.device, src.bus && `USB ${src.bus}`].filter(Boolean).join(' · '))),
+    controls, view,
+    el('div', { class: 'status' }, e.state, e.info, e.recInfo, e.snap, e.direct), e.err);
+}
+
+function update(id, st) {
+  const e = els[id];
+  if (!e) return;
+  const state = st?.state || 'stopped';
+  e.state.textContent = state;
+  e.state.className = state === 'live' ? 'live' : state === 'error' ? 'error' : '';
+  e.info.textContent = state === 'live'
+    ? `${st.opts.size || ''} ${st.fps} fps · ${st.viewers} viewer${st.viewers === 1 ? '' : 's'}` : '';
+  e.err.hidden = state !== 'error';
+  e.err.textContent = st?.error || '';
+  const running = state === 'live' || state === 'starting';
+  const r = running && st.recording;
+  e.rec.disabled = !running;
+  e.rec.classList.toggle('on', !!r);
+  e.rec.textContent = r ? 'Stop recording' : 'Record';
+  e.recInfo.textContent = r ? `● REC ${fmtTime(r.seconds)}` : '';
+  e.badge.textContent = r ? `● REC ${fmtTime(r.seconds)}` : '';
+  if (r && e.img && !e.badge.isConnected) e.view.append(e.badge);
+  if (!r) e.badge.remove();
+  if (e.wasRecording && !r) loadRecordings();
+  e.wasRecording = !!r;
+  if (running && !e.img) {
+    e.img = el('img', { src: `/stream/${id}.mjpg?t=${Date.now()}`, alt: 'live view' });
+    e.img.addEventListener('error', () => { e.img?.remove(); e.img = null; });
+    e.view.replaceChildren(e.img);
+  } else if (!running && e.img) {
+    e.img.src = ''; e.img.remove(); e.img = null;
+    e.view.replaceChildren(state === 'error' ? 'Error' : 'Stopped');
+  }
+}
+
+async function load(refresh = false) {
+  const data = await api('/api/sources' + (refresh ? '?refresh=1' : ''));
+  for (const k in els) delete els[k];
+  cards.replaceChildren(...data.sources.map(buildCard));
+  if (!data.sources.length) cards.append(el('div', { class: 'empty' }, 'No cameras found.'));
+  for (const src of data.sources) {
+    const st = data.streams[src.id];
+    if (st?.opts) {  // show the settings it is running with
+      const e = els[src.id];
+      if (st.opts.format) { e.fmt.value = st.opts.format; e.fmt.dispatchEvent(new Event('change')); }
+      if (st.opts.size) e.size.value = st.opts.size;
+      if (st.opts.fps) e.fps.value = st.opts.fps;
+      if (st.opts.quality) e.quality.value = st.opts.quality;
+    }
+    update(src.id, st);
+  }
+}
+
+function fmtTime(s) {
+  s = Math.floor(s);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function fmtBytes(n) {
+  return n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1e3) + ' kB';
+}
+
+async function loadRecordings() {
+  const box = document.getElementById('recs');
+  const { recordings } = await api('/api/recordings');
+  if (!recordings.length) { box.replaceChildren(el('div', { class: 'empty' }, 'No recordings yet.')); return; }
+  const player = document.getElementById('player');
+  const rows = recordings.map(r => {
+    const url = `/recordings/${encodeURIComponent(r.file)}`;
+    return el('tr', {},
+      el('td', {}, r.file),
+      el('td', {}, new Date(r.modified * 1000).toLocaleString()),
+      el('td', { class: 'num' }, fmtBytes(r.bytes)),
+      el('td', {},
+        el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); player.hidden = false; player.src = url; player.play(); } }, 'play'),
+        el('a', { href: url + '?download=1' }, 'download'),
+        el('button', { onclick: async () => {
+          if (!confirm(`Delete ${r.file}?`)) return;
+          try { await api(`/api/recordings/${encodeURIComponent(r.file)}`, { method: 'DELETE' }); }
+          catch (err) { alert(err.message); }
+          if (player.src.endsWith(url)) { player.removeAttribute('src'); player.hidden = true; }
+          loadRecordings();
+        } }, 'delete')));
+  });
+  box.replaceChildren(el('table', {},
+    el('tr', {}, el('th', {}, 'File'), el('th', {}, 'Saved'), el('th', {}, 'Size'), el('th', {}, '')),
+    ...rows));
+}
+
+async function poll() {
+  try {
+    const data = await api('/api/sources');
+    for (const id in els) update(id, data.streams[id]);
+  } catch (err) { console.warn(err); }
+}
+
+document.getElementById('refresh').addEventListener('click', async (ev) => {
+  ev.target.disabled = true;
+  try { await load(true); } finally { ev.target.disabled = false; }
+});
+document.getElementById('add').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  try {
+    await api('/api/urls', { method: 'POST', body: JSON.stringify(Object.fromEntries(f)) });
+    ev.target.reset(); load();
+  } catch (err) { alert(err.message); }
+});
+
+load();
+loadRecordings();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

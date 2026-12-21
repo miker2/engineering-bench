@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "servobench"
+version = "0.1.0"
+description = "Camera-checked bench tests for hobby servos and motors"
+requires-python = ">=3.9"
+# camstream is in this repo: pip install -e ./camstream
+dependencies = ["numpy", "scipy", "pillow", "camstream"]
+
+[project.scripts]
+servobench = "servobench.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

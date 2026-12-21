@@ -1,0 +1,12 @@
+[Unit]
+Description=camstream: browser camera viewer
+After=network-online.target
+
+[Service]
+# The camstream command from the Python environment it is installed in
+# (`which camstream`). %h is your home folder.
+ExecStart=%h/miniconda3/bin/camstream --port 8090
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

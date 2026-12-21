@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "camstream"
+version = "0.2.0"
+description = "Watch, snapshot and record cameras from a browser or a script"
+requires-python = ">=3.9"
+dependencies = []  # standard library only; needs ffmpeg on the PATH
+
+[project.scripts]
+camstream = "camstream.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+camstream = ["static/*"]
