@@ -41,11 +41,18 @@ the real limit. Measured with `rpicam-vid` at 640x480:
 
 | Pi | Achieved |
 | --- | --- |
-| Pi 1 B+ (Pi OS Trixie) | about 25-29 fps whatever was requested; about 23-30 fps delivered to camstream over Wi-Fi |
+| Pi 1 B+, stock 700 MHz | about 25-29 fps whatever was requested |
+| Pi 1 B+, Turbo overclock | about 77-79 fps (76.6 when asking for 90) |
 
-On a Pi 1 the processor, not the camera or the H.264 encoder, is the limit:
-capturing without encoding, or raw frames, was no faster. A Pi 4 or 5 runs
-the same setup much faster.
+On a Pi 1 the limit is the Pi, not the camera or the H.264 encoder:
+capturing without encoding, or raw frames, was no faster. The Turbo preset
+(`sudo raspi-config`, Performance Options, Overclock) roughly tripled the
+rate, since it also doubles the graphics core clock that runs the camera's
+image processing. It needs a solid power supply (3 A used here; check
+`vcgencmd get_throttled` reads `0x0`). A Pi 4 or 5 should go faster still.
+
+Set `FPS` in `stream.env` to a rate the Pi can sustain (e.g. 75 on an
+overclocked Pi 1), and start camstream with the same `fps`.
 
 At high frame rates each frame gets at most 1/fps of exposure, so more light
 is needed.
