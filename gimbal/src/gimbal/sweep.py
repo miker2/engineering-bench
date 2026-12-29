@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image
 
 from .fit import Sample
+from .motion import TICK_S, min_jerk
 
 AXIS_ALIASES = {"pan": "yaw", "tilt": "pitch"}
 
@@ -30,6 +31,18 @@ def view_shift(a, b):
     return 2 * float(np.hypot(x if x < w // 2 else x - w, y if y < h // 2 else y - h))
 
 
+def ease(bus, servo, from_us, to_us, seconds=0.3):
+    """Move one servo between pulse widths along a minimum-jerk curve, not a jump.
+
+    A sudden step jerks everything the servo carries, which is hard on a
+    horn's spline (a pan axis carries the whole tilt assembly).
+    """
+    steps = max(1, round(seconds / TICK_S))
+    for k in range(1, steps + 1):
+        bus.position(servo, round(from_us + (to_us - from_us) * min_jerk(k / steps)))
+        time.sleep(TICK_S)
+
+
 def plan(centre, reach, step):
     """centre -> centre+reach -> centre-reach -> centre."""
     return (list(range(centre, centre + reach + 1, step))
@@ -38,9 +51,10 @@ def plan(centre, reach, step):
 
 
 def sweep_axis(bus, feed, servo, centre=1500, reach=500, step=25, hold_s=1.0, fresh_s=0.8,
-               stall_fraction=0.25, log=print):
+               stall_fraction=0.25, ease_s=0.3, log=print):
     """Samples for one axis, starting and ending at centre. `feed.after(t)` gives a frame."""
     bus.position(servo, centre); time.sleep(1.5)
+    current = centre
     limit = {+1: centre + reach, -1: centre - reach}
     samples, motions, still, prev_us = [], [], 0, None
     points = plan(centre, reach, step)
@@ -51,7 +65,8 @@ def sweep_axis(bus, feed, servo, centre=1500, reach=500, step=25, hold_s=1.0, fr
         if (us - limit[side]) * side > 0:        # past a stop found earlier
             i += 1
             continue
-        bus.position(servo, us)
+        ease(bus, servo, current, us, ease_s)
+        current = us
         t = time.time()
         time.sleep(hold_s)
         if hasattr(bus, "check"):
@@ -75,7 +90,7 @@ def sweep_axis(bus, feed, servo, centre=1500, reach=500, step=25, hold_s=1.0, fr
                 log(f"  view stopped moving: {stop} us is the limit on this side")
                 limit[side] = stop
                 samples = samples[:-2]          # those frames were taken against the stop
-                bus.position(servo, stop); time.sleep(hold_s)
+                ease(bus, servo, current, stop, ease_s); current = stop; time.sleep(hold_s)
                 prev_us, still = stop, 0
                 i += 1
                 while i < len(points) and (points[i] - stop) * side >= 0:
@@ -84,7 +99,7 @@ def sweep_axis(bus, feed, servo, centre=1500, reach=500, step=25, hold_s=1.0, fr
         elif moved is not None and abs(us - centre) > step:
             motions.append(moved)
         i += 1
-    bus.position(servo, centre); time.sleep(hold_s)
+    ease(bus, servo, current, centre, 1.0); time.sleep(hold_s)
     return samples
 
 

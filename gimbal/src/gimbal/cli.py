@@ -24,7 +24,10 @@ def _fit(sweeps, servos, args):
     from .features import Matcher
     from .fit import calibrate
     h, w = next(iter(sweeps.values()))[0].image.shape
-    cal = calibrate(sweeps, servos, Matcher(), w, h, args.focal)
+    previous = None
+    if set(sweeps) != {"yaw", "pitch"}:
+        previous = GimbalCalibration.load(args.calibration)   # keep the other axis
+    cal = calibrate(sweeps, servos, Matcher(), w, h, args.focal, previous)
     cal.notes["calibrated"] = datetime.date.today().isoformat()
     path = cal.save(args.calibration)
     _describe(cal)
@@ -38,7 +41,7 @@ def calibrate_command(args):
     servos = {"yaw": args.yaw_servo, "pitch": args.pitch_servo}
     sweeps = {}
     with _tester(args.port) as bus:
-        for axis in ("pitch", "yaw"):
+        for axis in args.axes:
             print(f"Sweeping {axis} (SER{servos[axis]})")
             sweeps[axis] = sweep.sweep_axis(bus, feed, servos[axis], reach=args.reach, step=args.step)
     frames = Path(args.frames or Path(args.calibration).expanduser().parent / "last-sweep")
@@ -94,6 +97,8 @@ def main(argv=None):
     c.add_argument("--whep", required=True, help="WHEP URL of the gimbal camera's stream")
     c.add_argument("--yaw-servo", type=int, default=2)
     c.add_argument("--pitch-servo", type=int, default=1)
+    c.add_argument("--axes", nargs="+", choices=("pitch", "yaw"), default=["pitch", "yaw"],
+                   help="axes to sweep; the others keep their saved calibration")
     c.add_argument("--reach", type=int, default=500, help="us either side of 1500 (default 500)")
     c.add_argument("--step", type=int, default=25, help="us per step (default 25)")
     c.add_argument("--frames", help="where to keep the sweep frames")

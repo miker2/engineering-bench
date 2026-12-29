@@ -97,12 +97,17 @@ def fit_axis(servo, points, outlier_deg=3.0, degree=3):
         "deg_per_100us": round(float(np.polyfit(good[:, 0], good[:, 1], 1)[0] * 100), 3)}
 
 
-def calibrate(sweeps, servos, matcher, width, height, focal_px=None):
-    """GimbalCalibration from yaw and pitch sweeps; servos = {"yaw": port, "pitch": port}."""
+def fit_axes(sweeps, servos, matcher, width, height, focal_px=None):
+    """(camera notes, {axis: AxisCalibration}, {axis: stats}) for whichever axes were swept.
+
+    With a single axis, pass the focal length from an earlier calibration:
+    one axis alone constrains it poorly.
+    """
     focal_px, rows = measure(sweeps, matcher, width, height, focal_px)
-    axes, notes = {}, {"focal_px": round(focal_px, 1), "image_width": width,
-                       "hfov_deg": round(float(np.degrees(2 * np.arctan(width / 2 / focal_px))), 1)}
-    for axis in ("yaw", "pitch"):
+    camera = {"focal_px": round(focal_px, 1), "image_width": width,
+              "hfov_deg": round(float(np.degrees(2 * np.arctan(width / 2 / focal_px))), 1)}
+    axes, notes = {}, {}
+    for axis in sweeps:
         idx = 1 if axis == "yaw" else 2
         pts = [(r[0], r[idx], r[3]) for r in rows[axis] if r is not None]
         axes[axis], stats = fit_axis(servos[axis], pts)
@@ -110,4 +115,16 @@ def calibrate(sweeps, servos, matcher, width, height, focal_px=None):
         stats["unmeasured"] = sum(r is None for r in rows[axis])
         stats["cross_axis_deg"] = [round(min(cross), 2), round(max(cross), 2)]
         notes[axis] = stats
-    return GimbalCalibration(axes["yaw"], axes["pitch"], notes)
+    return camera, axes, notes
+
+
+def calibrate(sweeps, servos, matcher, width, height, focal_px=None, previous=None):
+    """GimbalCalibration from sweeps of both axes, or of one axis plus a previous calibration."""
+    if previous is None and set(sweeps) != {"yaw", "pitch"}:
+        raise ValueError("sweep both axes, or give the previous calibration for the other one")
+    if focal_px is None and previous is not None and len(sweeps) == 1:
+        focal_px = previous.notes.get("focal_px")
+    camera, axes, stats = fit_axes(sweeps, servos, matcher, width, height, focal_px)
+    notes = dict(previous.notes) if previous is not None else {}
+    notes.update(camera, **stats)
+    return GimbalCalibration(axes.get("yaw") or previous.yaw, axes.get("pitch") or previous.pitch, notes)

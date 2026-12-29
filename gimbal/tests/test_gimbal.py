@@ -167,5 +167,45 @@ class FitTests(unittest.TestCase):
         self.assertAlmostEqual(axis.us_for(20), 1300, delta=1)
 
 
+class FakeMatcher:
+    """Homographies for a pure-yaw camera whose 'images' just hold the yaw angle."""
+
+    def homography(self, a, b, key_a=None, key_b=None):
+        return rotation.homography(float(b[0, 0] - a[0, 0]), 0, 457.0, 640, 360)
+
+
+class SingleAxisTests(unittest.TestCase):
+    def test_recalibrating_yaw_keeps_pitch_and_focal(self):
+        from gimbal.fit import Sample, calibrate
+        previous = calibration()
+        previous.notes["focal_px"] = 457.0
+        samples, prev = [], None
+        for us in list(range(1500, 1801, 50)) + list(range(1800, 1199, -50)) + list(range(1200, 1501, 50)):
+            d = 0 if prev is None else int(np.sign(us - prev)); prev = us
+            samples.append(Sample(us, np.array([[0.08 * (us - 1500)]]), d))   # 8 deg per 100 us
+        cal = calibrate({"yaw": samples}, {"yaw": 2}, FakeMatcher(), 640, 360, previous=previous)
+        self.assertAlmostEqual(cal.yaw.us_for(16), 1700, delta=2)
+        self.assertEqual(cal.pitch, previous.pitch)
+        self.assertEqual(cal.notes["focal_px"], 457.0)
+
+    def test_one_axis_without_previous_is_refused(self):
+        from gimbal.fit import calibrate
+        with self.assertRaises(ValueError):
+            calibrate({"yaw": []}, {"yaw": 2}, FakeMatcher(), 640, 360)
+
+
+class EaseTests(unittest.TestCase):
+    def test_sweep_steps_are_eased(self):
+        from unittest import mock
+        from gimbal import sweep
+        bus = FakeBus()
+        with mock.patch("time.sleep"):
+            sweep.ease(bus, 1, 1500, 1525, seconds=0.3)
+        steps = bus.history(1)
+        self.assertEqual(steps[-1], 1525)
+        self.assertGreater(len(steps), 10)
+        self.assertLessEqual(max(np.diff([1500] + steps)), 5)
+
+
 if __name__ == "__main__":
     unittest.main()

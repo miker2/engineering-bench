@@ -28,6 +28,14 @@ an axis is still moving outward, the sweep takes that as a mechanical stop,
 backs off and keeps clear of it. The frames are saved, so the fit can be
 redone without moving anything (`gimbal fit DIR`).
 
+Each step is a short eased move (about 0.3 s), not a jump: a sudden step
+jerks everything the servo carries, which is hard on a horn's spline.
+
+To redo one axis, for example after refitting a horn, keep the other's
+calibration and the camera's focal length:
+
+    gimbal calibrate --whep ... --axes yaw
+
 The fit:
 
 - matches ORB features between each frame and the starting frame and fits a
