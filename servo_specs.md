@@ -10,7 +10,7 @@ test (`servo_range_test.py`).
 | Tower Hobbies TS-53 | Analog (probably) | Probably 1520 µs (unconfirmed) | Not found | Not found | Tower servos were sold as Futaba-compatible; no datasheet found |
 | Futaba S9001 | Analog, coreless | 1520 µs (Futaba default; not model-specific) | Not found | Not found | Discontinued |
 | Futaba S3151 | Digital | 1520 µs (secondary) | 920–2120 µs → 120° (secondary) | ~750–2250 µs (one forum report). **Measured: 780–2160 µs, ~132° (likely electronic limits); healthy (backlash 3.6°, repeatability 1.3°)** | **4.8 V only**; reviews say 6 V is a problem |
-| Futaba S9303 | Analog (secondary) | 1520 µs (Futaba default; not model-specific) | Not found | Not found | Discontinued; no datasheet found. We'll measure its range |
+| Futaba S9303 | Analog (secondary) | 1520 µs (Futaba default; not model-specific) | Not found | Not found | Discontinued; no datasheet found. **Faulty (2026-12-29):** didn't move or hold on SER2 under any pulse; plug orientation, power and hold checks all tried |
 | Futaba S9252 | Digital, coreless | 1520 µs (secondary) | 1120–1920 µs → 90° (secondary) | Not found | **4.8 V only.** Standard servo, not the 760 µs tail type (that's the S9251/S9256) |
 | HPI SX-1 | ? | ? | ? | **Measured: 520–2480 µs, ~210°; healthy (backlash 2.0°, repeatability 2.8°)** | Model still unidentified, but it works at 5 V. An early run looked faulty only because its horn hit the next servo's |
 | Hitec HS-65HB | Analog, Karbonite gears | 1500 µs (datasheet) | 1100–1900 µs → 80° (datasheet) | 610–2360 µs → 189° (secondary). **Measured: 610–2360 µs, ~190°; damaged: a missing gear tooth (felt by hand), and motion below ~1100 µs got jerky between runs** | Clockwise from 1500 to 1900 µs. Ours needs a new gear set |
