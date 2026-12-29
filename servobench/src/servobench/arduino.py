@@ -10,6 +10,13 @@ LIMIT_MIN_US, LIMIT_MAX_US = 450, 2550  # the sketch's limits for the 'p' comman
 BANNER = "Motor tester"                  # printed by the sketch whenever it starts
 
 
+DEFAULT_PORT = os.environ.get("MOTOR_TESTER_PORT", "/dev/ttyUSB0")
+
+
+class NotMotorTester(RuntimeError):
+    """Nothing on the port answered like the motor_tester sketch."""
+
+
 class ArduinoReset(RuntimeError):
     """The board restarted mid-test: usually a stalled servo browning out the supply."""
 
@@ -17,12 +24,16 @@ class ArduinoReset(RuntimeError):
 class MotorTester:
     """Sends commands to motor_tester and watches for unexpected resets.
 
-    Opening the port resets the board, so the constructor waits for it to boot.
+    Opening the port resets the board, so the constructor waits for it to boot,
+    and refuses to carry on unless the sketch announces itself: otherwise
+    commands to the wrong serial device would silently go nowhere.
     """
 
-    BOOT_SECONDS = 3.5
+    BOOT_SECONDS = 3.5   # time for the board to restart
+    BANNER_TIMEOUT = 6.0
 
-    def __init__(self, port="/dev/ttyUSB0"):
+    def __init__(self, port=None):
+        port = port or DEFAULT_PORT
         self._fd = os.open(port, os.O_RDWR | os.O_NOCTTY)
         attrs = termios.tcgetattr(self._fd)
         attrs[4] = attrs[5] = termios.B115200
@@ -33,7 +44,16 @@ class MotorTester:
         self._boots = 0
         self._write_lock = threading.Lock()
         threading.Thread(target=self._read, daemon=True).start()
-        time.sleep(self.BOOT_SECONDS)
+        deadline = time.time() + self.BANNER_TIMEOUT
+        while self._boots == 0 and time.time() < deadline:
+            time.sleep(0.05)
+        if self._boots == 0:
+            os.close(self._fd)
+            raise NotMotorTester(
+                f"no reply from the motor_tester sketch on {port}; is the Arduino on a "
+                "different port (see /dev/serial/by-id/), or the sketch not flashed? "
+                "Set MOTOR_TESTER_PORT or pass the port.")
+        time.sleep(0.2)  # let the rest of the start-up text arrive
         self._expected_boots = self._boots
 
     def _read(self):

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import analysis, report
-from .arduino import ArduinoReset, MotorTester
+from .arduino import DEFAULT_PORT, ArduinoReset, MotorTester, NotMotorTester
 from .camera import Camera
 from .range_test import RangeTest, Settings
 from .vision import LocateError, MarkerSpec, draw_location
@@ -100,7 +100,8 @@ def main(argv=None):
     r.add_argument("--park", type=park_arg, action="append", default=[], metavar="SERVO:US",
                    help="hold another servo at a pulse width during the test, e.g. 2:1450 "
                         "to keep its horn out of the way (repeatable)")
-    r.add_argument("--port", default="/dev/ttyUSB0")
+    r.add_argument("--port", default=DEFAULT_PORT,
+                   help="the Arduino's serial port (default: $MOTOR_TESTER_PORT or /dev/ttyUSB0)")
     r.add_argument("--camera", default="video4", help="camstream source id")
     r.add_argument("--results", type=Path, default=Path("results"),
                    help="folder for the JSON, chart and locate image (default ./results)")
@@ -109,5 +110,5 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         args.func(args)
-    except (ArduinoReset, LocateError, RuntimeError) as e:
+    except (NotMotorTester, ArduinoReset, LocateError, RuntimeError) as e:
         sys.exit(f"Stopped: {e}")
