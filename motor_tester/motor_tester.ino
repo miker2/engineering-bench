@@ -243,10 +243,12 @@ void handleCommand(char c) {
         Serial.println(F("Use p<servo> <us>, e.g. p2 1500 (servo 1-2, 450-2550 us)"));
         break;
       }
-      if (mode != SERVO_CENTRE || unit != which - 1) {
-        lastServo = which - 1;
-        start(SERVO_CENTRE, lastServo);
-        servos[unit].writeMicroseconds(us);
+      // Each servo holds its own position, so both can be driven together
+      // (e.g. a pan/tilt gimbal). Anything else running is stopped first.
+      if (mode != SERVO_CENTRE) start(SERVO_CENTRE, which - 1);
+      unit = lastServo = which - 1;
+      if (!servos[unit].attached()) {
+        servos[unit].writeMicroseconds(us);  // so attach() starts at the target
         servos[unit].attach(SERVO_PINS[unit], LIMIT_MIN_US, LIMIT_MAX_US);
       }
       servos[unit].writeMicroseconds(us);
