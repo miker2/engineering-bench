@@ -11,11 +11,12 @@ import numpy as np
 class WhepFeed:
     """Receives a WHEP stream in a background thread and keeps the newest frame.
 
-    Frames are greyscale numpy arrays resized to `size` (width, height).
+    Frames are numpy arrays resized to `size` (width, height): greyscale by
+    default, or RGB with mode="RGB".
     """
 
-    def __init__(self, url, size=(640, 360), connect_timeout=40):
-        self.url, self.size = url, size
+    def __init__(self, url, size=(640, 360), connect_timeout=40, mode="L"):
+        self.url, self.size, self.mode = url, size, mode
         self.frame, self.stamp, self.error = None, 0.0, None
         self._ready = threading.Event()
         threading.Thread(target=lambda: asyncio.run(self._run()), daemon=True).start()
@@ -34,7 +35,7 @@ class WhepFeed:
                 async def pull():
                     while True:
                         f = await track.recv()
-                        self.frame = np.asarray(f.to_image().convert("L").resize(self.size))
+                        self.frame = np.asarray(f.to_image().convert(self.mode).resize(self.size))
                         self.stamp = time.time()
                         self._ready.set()
                 asyncio.ensure_future(pull())

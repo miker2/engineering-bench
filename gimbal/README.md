@@ -101,6 +101,31 @@ The servos can't report their position, so a `Gimbal` assumes it starts at
 centre; if they were released elsewhere, the first move starts with a jump.
 `MotorTester` releases the servos when it closes.
 
+## 3D scan
+
+With a RealSense on the gimbal, `gimbal scan` sweeps the whole calibrated
+range and builds a coloured 3D map of what it saw:
+
+    gimbal scan results/scan-1 --whep http://<host>:8889/<path>/whep --depth-host <host>
+
+- **Depth** comes straight from the RealSense's depth V4L2 node on the
+  machine it's plugged into (`rs_v4l2_depth.py`, started over SSH; needs
+  only Python and numpy there, no librealsense), so the colour stream keeps
+  running for other programs. Each pose keeps the median of 6 frames.
+- **Poses**: a grid over both servos' calibrated ranges (15 x 12 deg steps
+  by default, 72 poses, about 2.5 minutes), visited without long jumps.
+- **Map**: each depth pixel is placed with the gimbal's calibrated axes.
+  The depth focal length and the camera's offset from the rotation centre
+  are fitted by making neighbouring poses agree. Points are coloured from
+  the colour camera, levelled (Z up along the pan axis, X along yaw 0) and
+  averaged into 1 cm voxels. Output: `map.ply` (open in MeshLab or
+  CloudCompare), `map.json`, and top-down/perspective previews.
+
+COLMAP-style structure-from-motion isn't used: the gimbal only rotates the
+camera, so the views have almost no baseline to triangulate from; measured
+depth does the job instead. `gimbal map SCAN_DIR OUT` rebuilds the map from
+saved frames.
+
 ## Modules
 
 | Module | Role |
@@ -114,6 +139,10 @@ centre; if they were released elsewhere, the first move starts with a jump.
 | `fit.py` | Sweep frames -> angles -> axis calibrations |
 | `sweep.py` | Stepping an axis while capturing frames; saving/loading sweeps |
 | `feed.py` | Latest frame from a WHEP (WebRTC) stream |
+| `rs_v4l2_depth.py` | Runs next to the RealSense: depth frames over raw V4L2 |
+| `depth.py` | `RemoteDepth`: starts that reader over SSH and fetches frames |
+| `scan.py` | Full-range pose grid and depth + colour capture |
+| `mapping.py` | Scan -> fitted, coloured, levelled point cloud; PLY; previews |
 
 ## Tests
 

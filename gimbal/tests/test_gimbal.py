@@ -255,5 +255,41 @@ class KinematicsTests(unittest.TestCase):
         self.assertAlmostEqual(bus.last(1), 1637, delta=4)  # tilt up ~13.7 deg to level
 
 
+class ScanAndMapTests(unittest.TestCase):
+    def test_plan_covers_the_range_in_serpentine_order(self):
+        from gimbal import scan
+        poses = scan.plan(calibration(), pan_step=20, tilt_step=25)
+        pans = sorted({p for p, _ in poses}); tilts = sorted({t for _, t in poses})
+        self.assertEqual((pans[0], pans[-1]), (-49, 49))
+        self.assertTrue(all(b - a <= 20 + 1e-9 for a, b in zip(pans, pans[1:])))
+        self.assertEqual(len(poses), len(pans) * len(tilts))
+        self.assertEqual(poses[len(pans) - 1][0], poses[len(pans)][0])   # row ends where the next starts
+
+    def test_voxelize_averages_and_drops_lone_hits(self):
+        from gimbal.mapping import voxelize
+        P = np.array([[0.001, 0, 0], [0.003, 0, 0], [0.5, 0.5, 0.5]])
+        C = np.array([[0, 0, 0], [200, 100, 50], [9, 9, 9]], np.uint8)
+        Pv, Cv = voxelize(P, C, 0.01, min_hits=2)
+        self.assertEqual(len(Pv), 1)
+        np.testing.assert_allclose(Pv[0], [0.002, 0, 0])
+        np.testing.assert_array_equal(Cv[0], [100, 50, 25])
+
+    def test_ply_round_trip(self):
+        from gimbal.mapping import read_ply, write_ply
+        P = np.random.default_rng(0).normal(size=(50, 3)).astype(np.float32)
+        C = np.random.default_rng(1).integers(0, 255, (50, 3)).astype(np.uint8)
+        with tempfile.TemporaryDirectory() as d:
+            write_ply(f"{d}/m.ply", P, C)
+            P2, C2 = read_ply(f"{d}/m.ply")
+        np.testing.assert_allclose(P2, P); np.testing.assert_array_equal(C2, C)
+
+    def test_level_frame_puts_the_pan_axis_up(self):
+        from gimbal.kinematics import Kinematics
+        from gimbal.mapping import level
+        kin = Kinematics(pan_axis=(0, -0.9659, -0.2588))     # leaning 15 deg
+        np.testing.assert_allclose(level(np.array([kin.pan]), kin)[0], [0, 0, 1], atol=1e-9)
+        np.testing.assert_allclose(level(np.array([kin.f0]), kin)[0], [1, 0, 0], atol=1e-9)
+
+
 if __name__ == "__main__":
     unittest.main()

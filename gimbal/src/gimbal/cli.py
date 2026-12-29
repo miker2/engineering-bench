@@ -4,6 +4,8 @@
   gimbal fit SWEEP_DIR                 # redo the fit from saved frames
   gimbal point 30 -10                  # yaw 30 deg left, pitch 10 deg down
   gimbal show                          # print the calibration
+  gimbal scan OUT --whep URL --depth-host HOST   # full-range depth scan + 3D map
+  gimbal map SCAN_DIR OUT              # rebuild the 3D map from a saved scan
 """
 
 import argparse
@@ -85,6 +87,27 @@ def point_command(args):
             g.centre(args.speed)
 
 
+def scan_command(args):
+    from . import mapping, scan
+    from .depth import RemoteDepth
+    from .feed import WhepFeed
+    cal = GimbalCalibration.load(args.calibration)
+    poses = scan.plan(cal, args.pan_step, args.tilt_step)
+    print(f"{len(poses)} poses")
+    raw = Path(args.out) / "raw"
+    with RemoteDepth(args.depth_host, args.depth_device) as depth, _tester(args.port) as bus:
+        feed = WhepFeed(args.whep, mode="RGB")
+        scan.capture(bus, cal, depth, feed, raw, poses)
+    mapping.build(raw, args.out)
+    print(f"Map: {Path(args.out) / 'map.ply'}")
+
+
+def map_command(args):
+    from . import mapping
+    mapping.build(args.scan_dir, args.out, args.voxel)
+    print(f"Map: {Path(args.out) / 'map.ply'}")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="gimbal", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -120,6 +143,20 @@ def main(argv=None):
     pt.add_argument("--hold", action="store_true", help="wait for Enter, then centre")
     pt.add_argument("--no-anti-backlash", action="store_true")
     pt.set_defaults(func=point_command)
+
+    sc = sub.add_parser("scan", help="sweep the full range capturing depth + colour, then build a 3D map")
+    sc.add_argument("out", help="output directory (raw frames go in OUT/raw)")
+    sc.add_argument("--whep", required=True, help="WHEP URL of the colour stream")
+    sc.add_argument("--depth-host", required=True, help="SSH host the RealSense is plugged into")
+    sc.add_argument("--depth-device", default="/dev/video0", help="its depth V4L2 node")
+    sc.add_argument("--pan-step", type=float, default=15.0)
+    sc.add_argument("--tilt-step", type=float, default=12.0)
+    sc.set_defaults(func=scan_command)
+
+    mp = sub.add_parser("map", help="build the 3D map from a saved scan")
+    mp.add_argument("scan_dir"); mp.add_argument("out")
+    mp.add_argument("--voxel", type=float, default=0.01, help="voxel size in metres (default 0.01)")
+    mp.set_defaults(func=map_command)
 
     args = p.parse_args(argv)
     try:

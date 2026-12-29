@@ -11,7 +11,7 @@ dependencies = ["numpy"]
 
 [project.optional-dependencies]
 # calibration from the camera feed; servobench is in this repo: pip install -e ./servobench
-calibrate = ["opencv-python-headless", "aiortc", "pillow"]
+calibrate = ["opencv-python-headless", "aiortc", "pillow", "scipy"]
 
 [project.scripts]
 gimbal = "gimbal.cli:main"
