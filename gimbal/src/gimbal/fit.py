@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import rotation
+from .kinematics import Kinematics
 from .calibration import AxisCalibration, GimbalCalibration
 
 
@@ -35,7 +36,8 @@ def measure(sweeps, matcher, width, height, focal_px=None):
     """Angles for every sample of each axis.
 
     sweeps: {"yaw": [Sample...], "pitch": [Sample...]}
-    Returns (focal_px, {axis: [(us, yaw, pitch, direction) or None...]}).
+    Returns (focal_px, {axis: [(us, yaw, pitch, direction, orientation) or None...]}), where
+    orientation is the camera's rotation matrix in the first frame's coordinates.
     """
     direct = {axis: _homographies(s, matcher, axis) for axis, s in sweeps.items()}
     if focal_px is None:
@@ -55,7 +57,7 @@ def measure(sweeps, matcher, width, height, focal_px=None):
                     continue
                 R = rotation.rotation_from_homography(Hc, focal_px, width, height) @ anchor_R
             yaw, pitch = rotation.yaw_pitch(R)
-            rows.append((s.us, yaw, pitch, s.direction))
+            rows.append((s.us, yaw, pitch, s.direction, R.T))
         result[axis] = rows
     return focal_px, result
 
@@ -106,16 +108,63 @@ def fit_axes(sweeps, servos, matcher, width, height, focal_px=None):
     focal_px, rows = measure(sweeps, matcher, width, height, focal_px)
     camera = {"focal_px": round(focal_px, 1), "image_width": width,
               "hfov_deg": round(float(np.degrees(2 * np.arctan(width / 2 / focal_px))), 1)}
-    axes, notes = {}, {}
+    axes, notes, directions = {}, {}, {}
     for axis in sweeps:
-        idx = 1 if axis == "yaw" else 2
-        pts = [(r[0], r[idx], r[3]) for r in rows[axis] if r is not None]
+        good = [r for r in rows[axis] if r is not None]
+        hint = (0.0, -1.0, 0.0) if axis == "yaw" else (1.0, 0.0, 0.0)   # up / right
+        direction = rotation_axis([r[4] for r in good], hint)
+        pts = [(r[0], turn_about(r[4], direction), r[3]) for r in good]
         axes[axis], stats = fit_axis(servos[axis], pts)
-        cross = [r[3 - idx] for r in rows[axis] if r is not None]   # the other angle, during this sweep
         stats["unmeasured"] = sum(r is None for r in rows[axis])
-        stats["cross_axis_deg"] = [round(min(cross), 2), round(max(cross), 2)]
+        directions[axis] = direction
         notes[axis] = stats
-    return camera, axes, notes
+    return camera, axes, notes, directions
+
+
+# Only where the starting view's centre lands in each frame is used below: that
+# is the best-measured part of a homography, while the rest of the rotation
+# (its perspective terms) is noisy, especially for large or chained turns.
+
+def _centre_seen(O):
+    """The starting forward direction, in the camera coordinates of orientation O."""
+    return np.asarray(O)[2, :]          # = O.T @ (0, 0, 1)
+
+
+def rotation_axis(orientations, hint, min_spread=0.1, outlier_deg=2.0):
+    """Axis the camera turned about, signed to agree with `hint`.
+
+    Turning about an axis swings the starting view's centre around a cone
+    centred on that axis, so the axis is the normal of the plane that best
+    fits those points.
+    """
+    pts = np.array([_centre_seen(O) for O in orientations] + [[0.0, 0.0, 1.0]])
+    if len(pts) < 4 or np.ptp(pts, axis=0).max() < min_spread:
+        return np.asarray(hint, float)       # too little motion to measure: assume square
+    limit = np.sin(np.radians(outlier_deg))
+    start, others = pts[-1], pts[:-1]
+    best = None                     # RANSAC: the plane through the start and two others
+    for i in range(len(others)):    # that the most points agree with
+        for j in range(i + 1, len(others)):
+            n = np.cross(others[i] - start, others[j] - start)
+            if np.linalg.norm(n) < 1e-6:
+                continue
+            n /= np.linalg.norm(n)
+            inliers = np.abs((pts - start) @ n) < limit
+            if best is None or inliers.sum() > best.sum():
+                best = inliers
+    keep = best if best is not None else np.ones(len(pts), bool)
+    _, _, Vt = np.linalg.svd(pts[keep] - pts[keep].mean(axis=0))
+    n = Vt[-1]
+    return n if n @ np.asarray(hint) >= 0 else -n
+
+
+def turn_about(O, axis):
+    """Degrees the camera turned about `axis` (right-hand), from where the starting centre moved."""
+    n = np.asarray(axis, float)
+    z = np.array([0.0, 0.0, 1.0])
+    a = _centre_seen(O)
+    z_p, a_p = z - (z @ n) * n, a - (a @ n) * n
+    return -float(np.degrees(np.arctan2(n @ np.cross(z_p, a_p), z_p @ a_p)))
 
 
 def calibrate(sweeps, servos, matcher, width, height, focal_px=None, previous=None):
@@ -124,7 +173,10 @@ def calibrate(sweeps, servos, matcher, width, height, focal_px=None, previous=No
         raise ValueError("sweep both axes, or give the previous calibration for the other one")
     if focal_px is None and previous is not None and len(sweeps) == 1:
         focal_px = previous.notes.get("focal_px")
-    camera, axes, stats = fit_axes(sweeps, servos, matcher, width, height, focal_px)
+    camera, axes, stats, directions = fit_axes(sweeps, servos, matcher, width, height, focal_px)
     notes = dict(previous.notes) if previous is not None else {}
     notes.update(camera, **stats)
-    return GimbalCalibration(axes.get("yaw") or previous.yaw, axes.get("pitch") or previous.pitch, notes)
+    old = previous.kinematics if previous is not None else Kinematics()
+    geometry = Kinematics(directions.get("yaw", old.pan), directions.get("pitch", old.tilt)).to_dict()
+    return GimbalCalibration(axes.get("yaw") or previous.yaw, axes.get("pitch") or previous.pitch,
+                             notes, geometry)

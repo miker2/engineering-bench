@@ -14,7 +14,11 @@ DEFAULT_PATH = Path("~/.config/gimbal/calibration.json")
 
 @dataclass
 class AxisCalibration:
-    """One axis: a table of (pulse width, angle) points, angle rising with the index.
+    """One servo: a table of (pulse width, rotation angle) points, angle rising with the index.
+
+    The angle is the servo's rotation about its own axis (positive: pan turns
+    left, tilt tilts up). Turning that into where the camera points is the
+    job of kinematics.Kinematics.
 
     Angles between points are linearly interpolated; commands outside the
     table's angle range are refused rather than extrapolated, because the
@@ -72,13 +76,25 @@ class GimbalCalibration:
     yaw: AxisCalibration
     pitch: AxisCalibration
     notes: dict = field(default_factory=dict)   # e.g. camera focal length, date, method
+    # measured axis directions ({"pan_axis": [x, y, z], "tilt_axis": [...]}, camera frame);
+    # without them the axes are assumed square to the camera
+    geometry: dict = None
+
+    @property
+    def kinematics(self):
+        from .kinematics import Kinematics
+        return Kinematics(**self.geometry) if self.geometry else Kinematics()
 
     def to_dict(self):
-        return {"yaw": asdict(self.yaw), "pitch": asdict(self.pitch), "notes": self.notes}
+        d = {"yaw": asdict(self.yaw), "pitch": asdict(self.pitch), "notes": self.notes}
+        if self.geometry:
+            d["geometry"] = self.geometry
+        return d
 
     @classmethod
     def from_dict(cls, d):
-        return cls(AxisCalibration(**d["yaw"]), AxisCalibration(**d["pitch"]), d.get("notes", {}))
+        return cls(AxisCalibration(**d["yaw"]), AxisCalibration(**d["pitch"]), d.get("notes", {}),
+                   d.get("geometry"))
 
     def save(self, path=DEFAULT_PATH):
         path = Path(path).expanduser()

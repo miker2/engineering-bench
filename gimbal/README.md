@@ -6,9 +6,12 @@ each axis is stepped slowly through its range while frames are captured,
 and the camera's rotation between frames gives the real angle at every
 pulse width.
 
-**Conventions:** yaw is positive to the left (anticlockwise seen from above),
-pitch is positive upward, and 0 deg on both axes is where calibration
-started (both servos at 1500 us).
+**Conventions:** yaw is the azimuth about the pan axis, positive to the left
+(anticlockwise seen from above), 0 where the camera faced at the start of
+calibration. Pitch is the elevation above the plane perpendicular to the pan
+axis, positive upward; with the base level, pitch 0 is horizontal. Pitch
+doesn't change as the gimbal pans, even if the pan axis leans relative to
+the camera (see Geometry).
 
 ## Install
 
@@ -47,6 +50,10 @@ The fit:
   averages both approach directions per pulse width, and reports the gap
   between them as backlash.
 
+- measures the direction of each servo's axis (the starting view's centre
+  swings around a cone centred on the axis), robustly, ignoring bad matches;
+  each table holds the servo's true rotation about its own axis.
+
 The result is saved to `~/.config/gimbal/calibration.json` (`gimbal show`
 prints it). It's a table, so a servo that isn't linear is still mapped
 correctly; angles outside the calibrated range are refused.
@@ -54,6 +61,20 @@ correctly; angles outside the calibrated range are refused.
 For a good calibration: a well-lit scene with texture, mostly a few metres
 away (nearby objects add parallax, as the camera isn't exactly on both
 axes), that stays still during the sweep.
+
+## Geometry
+
+If the pan axis isn't square to the camera (a base that isn't level, a
+camera mounted pitched on its cradle, a horn a spline tooth off), panning
+swings the view through a cone, and simple yaw/pitch would let pitch drift
+as you pan. `kinematics.Kinematics` models the measured axes instead:
+`point(yaw, pitch)` solves for the servo rotations that aim the camera in
+that direction. On the first gimbal, the pan axis leaned 15.6 deg from the
+camera's "up" at 1500/1500 us, and modelling it cut the pitch error at
+30 deg yaw from 3.5 deg to about 0.5 deg.
+
+A two-axis gimbal can aim the camera anywhere in range but can't control
+its roll, so with a leaning pan axis the horizon tilts slightly as it pans.
 
 ## Point
 
@@ -87,6 +108,7 @@ centre; if they were released elsewhere, the first move starts with a jump.
 | `calibration.py` | Angle <-> pulse-width tables per axis; load/save |
 | `motion.py` | Smooth point-to-point move planning |
 | `control.py` | `Gimbal`: rate-limited, calibrated moves through any servo bus |
+| `kinematics.py` | Pointing direction <-> servo rotations, for measured axis directions |
 | `rotation.py` | Focal length and yaw/pitch from homographies (numpy only) |
 | `features.py` | Homography between frames from ORB matches (OpenCV) |
 | `fit.py` | Sweep frames -> angles -> axis calibrations |

@@ -21,18 +21,26 @@ class Gimbal:
     def __init__(self, bus, calibration: GimbalCalibration, max_speed_dps=60.0,
                  anti_backlash=True, start=(0.0, 0.0), sleep=time.sleep, clock=time.monotonic):
         self.bus, self.cal = bus, calibration
+        self.kin = calibration.kinematics
         self.max_speed_dps, self.anti_backlash = max_speed_dps, anti_backlash
         self._sleep, self._clock = sleep, clock
         self.angles = tuple(start)
 
     @property
-    def limits(self):
-        """((yaw_min, yaw_max), (pitch_min, pitch_max)) in degrees."""
-        return self.cal.yaw.limits_deg, self.cal.pitch.limits_deg
+    def pitch_limits(self):
+        """(lowest, highest) reachable pitch in degrees; it doesn't depend on yaw."""
+        a, b = (self.kin.pointing(0.0, th)[1] for th in self.cal.pitch.limits_deg)
+        return min(a, b), max(a, b)
+
+    def servo_us(self, yaw, pitch):
+        """(yaw servo us, pitch servo us) for a pointing angle; ValueError if unreachable."""
+        psi, theta = self.kin.servo_angles(yaw, pitch, self.cal.pitch.limits_deg)
+        return self.cal.yaw.us_for(psi), self.cal.pitch.us_for(theta)
 
     def _send(self, yaw, pitch):
-        self.bus.position(self.cal.yaw.servo, round(self.cal.yaw.us_for(yaw)))
-        self.bus.position(self.cal.pitch.servo, round(self.cal.pitch.us_for(pitch)))
+        yaw_us, pitch_us = self.servo_us(yaw, pitch)
+        self.bus.position(self.cal.yaw.servo, round(yaw_us))
+        self.bus.position(self.cal.pitch.servo, round(pitch_us))
 
     def _run(self, waypoints):
         t0 = self._clock()
@@ -45,17 +53,20 @@ class Gimbal:
 
     def point(self, yaw, pitch, speed_dps=None):
         """Move smoothly to (yaw, pitch) degrees; ValueError if out of range."""
-        for axis, value in ((self.cal.yaw, yaw), (self.cal.pitch, pitch)):
-            axis.us_for(value)   # raises if outside the calibrated range
+        self.servo_us(yaw, pitch)   # raises if the target is out of reach
         speed = speed_dps or self.max_speed_dps
         target = (float(yaw), float(pitch))
         via = target
         if self.anti_backlash:
             # approach from below: aim short by the backlash on any axis we'd otherwise come down to
             via = tuple(
-                axis.clamp(t - axis.backlash_deg) if t < a else t
+                t - axis.backlash_deg if t < a else t
                 for axis, a, t in ((self.cal.yaw, self.angles[0], target[0]),
                                    (self.cal.pitch, self.angles[1], target[1])))
+            try:
+                self.servo_us(*via)
+            except ValueError:      # no room to overshoot at the edge of the range
+                via = target
         self._run(motion.plan(self.angles, via, speed))
         if via != target:
             self._run(motion.plan(via, target, speed / 3))

@@ -207,5 +207,53 @@ class EaseTests(unittest.TestCase):
         self.assertLessEqual(max(np.diff([1500] + steps)), 5)
 
 
+class KinematicsTests(unittest.TestCase):
+    # pan axis leaning 14 deg back and 2.6 deg sideways from the camera's "up", as measured
+    LEAN = dict(pan_axis=(-0.044, -0.971, -0.236), tilt_axis=(0.999, -0.001, -0.033))
+
+    def test_square_axes_are_plain_yaw_and_pitch(self):
+        from gimbal.kinematics import Kinematics
+        k = Kinematics()
+        np.testing.assert_allclose(k.pointing(20, 10), (20, 10), atol=1e-9)
+        np.testing.assert_allclose(k.servo_angles(-30, 25), (-30, 25), atol=1e-6)
+
+    def test_round_trip_with_leaning_axes(self):
+        from gimbal.kinematics import Kinematics
+        k = Kinematics(**self.LEAN)
+        for yaw, pitch in ((0, 0), (30, 10), (-40, -25), (15, 30)):
+            psi, theta = k.servo_angles(yaw, pitch)
+            np.testing.assert_allclose(k.pointing(psi, theta), (yaw, pitch), atol=1e-6)
+
+    def test_pitch_does_not_change_while_panning(self):
+        from gimbal.kinematics import Kinematics
+        k = Kinematics(**self.LEAN)
+        pitches = [k.pointing(psi, 5)[1] for psi in range(-45, 46, 15)]
+        self.assertLess(np.ptp(pitches), 1e-9)
+
+    def test_leaning_pan_axis_needs_tilt_to_level(self):
+        from gimbal.kinematics import Kinematics
+        psi, theta = Kinematics(**self.LEAN).servo_angles(0, 0)
+        self.assertAlmostEqual(theta, 13.7, delta=0.3)   # the camera starts looking 13.7 deg down
+
+    def test_rotation_axis_recovered(self):
+        from gimbal.fit import rotation_axis, turn_about
+        from gimbal.kinematics import axis_rotation
+        axis = np.array(self.LEAN["pan_axis"]); axis /= np.linalg.norm(axis)
+        Os = [axis_rotation(axis, a) for a in (-40, -20, -5, 10, 30)]
+        bad = axis_rotation((1, 0, 0), -150)                  # a wild mismatch
+        found = rotation_axis(Os + [bad], (0, -1, 0))
+        np.testing.assert_allclose(found, axis, atol=1e-6)
+        self.assertAlmostEqual(turn_about(Os[0], found), -40, places=6)
+
+    def test_gimbal_uses_the_geometry(self):
+        bus = FakeBus()
+        cal = GimbalCalibration(AxisCalibration.linear(2, 10), AxisCalibration.linear(1, 10),
+                                geometry={"pan_axis": list(self.LEAN["pan_axis"]),
+                                          "tilt_axis": list(self.LEAN["tilt_axis"])})
+        g = Gimbal(bus, cal, anti_backlash=False, sleep=lambda s: None)
+        g.point(0, 0)
+        self.assertAlmostEqual(bus.last(1), 1637, delta=4)  # tilt up ~13.7 deg to level
+
+
 if __name__ == "__main__":
     unittest.main()
