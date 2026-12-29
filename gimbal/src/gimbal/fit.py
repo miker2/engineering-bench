@@ -1,0 +1,113 @@
+"""Turn sweep frames into axis calibrations.
+
+A sweep is a list of Sample(us, image, direction) for one axis, the first
+taken at the starting (zero) position. Each frame's angle comes from its
+homography to that first frame; frames that no longer overlap it are
+chained through the last frame that did.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from . import rotation
+from .calibration import AxisCalibration, GimbalCalibration
+
+
+@dataclass
+class Sample:
+    us: int
+    image: np.ndarray       # greyscale
+    direction: int          # +1 / -1: the way the command was moving, 0 for the first
+
+
+def _homographies(samples, matcher, key):
+    """Per sample: homography from the first frame, or None where they do not overlap."""
+    first = samples[0].image
+    out = []
+    for i, s in enumerate(samples):
+        H = np.eye(3) if i == 0 else matcher.homography(first, s.image, (key, 0), (key, i))
+        out.append(H)
+    return out
+
+
+def measure(sweeps, matcher, width, height, focal_px=None):
+    """Angles for every sample of each axis.
+
+    sweeps: {"yaw": [Sample...], "pitch": [Sample...]}
+    Returns (focal_px, {axis: [(us, yaw, pitch, direction) or None...]}).
+    """
+    direct = {axis: _homographies(s, matcher, axis) for axis, s in sweeps.items()}
+    if focal_px is None:
+        pool = [H for hs in direct.values() for H in hs[1:] if H is not None]
+        focal_px = rotation.estimate_focal(pool, width, height)
+    result = {}
+    for axis, samples in sweeps.items():
+        rows, anchor, anchor_R = [], 0, np.eye(3)
+        for i, (s, H) in enumerate(zip(samples, direct[axis])):
+            if H is not None:
+                R = rotation.rotation_from_homography(H, focal_px, width, height)
+                anchor, anchor_R = i, R
+            else:
+                Hc = matcher.homography(samples[anchor].image, s.image, (axis, anchor), (axis, i))
+                if Hc is None:
+                    rows.append(None)
+                    continue
+                R = rotation.rotation_from_homography(Hc, focal_px, width, height) @ anchor_R
+            yaw, pitch = rotation.yaw_pitch(R)
+            rows.append((s.us, yaw, pitch, s.direction))
+        result[axis] = rows
+    return focal_px, result
+
+
+def fit_axis(servo, points, outlier_deg=3.0, degree=3):
+    """AxisCalibration from (us, deg, direction) points of one axis.
+
+    Points far from a smooth fit (bad feature matches) are dropped. The table
+    keeps the mean of both approach directions at each pulse width; the gap
+    between directions is reported as backlash.
+    """
+    pts = np.array([(u, d, s) for u, d, s in points], float)
+    if len(pts) < degree + 2:
+        raise ValueError(f"only {len(pts)} usable points for servo {servo}")
+    keep = np.ones(len(pts), bool)
+    for _ in range(3):
+        coef = np.polyfit(pts[keep, 0], pts[keep, 1], degree)
+        keep = np.abs(np.polyval(coef, pts[:, 0]) - pts[:, 1]) < outlier_deg
+    good = pts[keep]
+
+    table, gaps = [], []
+    for us in np.unique(good[:, 0]):
+        at = good[good[:, 0] == us]
+        table.append((int(us), float(at[:, 1].mean())))
+        up, down = at[at[:, 2] > 0, 1], at[at[:, 2] < 0, 1]
+        if len(up) and len(down):
+            gaps.append(abs(up.mean() - down.mean()))
+
+    # keep the table monotonic: drop any point that runs against the overall trend
+    sign = np.sign(table[-1][1] - table[0][1]) or 1
+    mono = [table[0]]
+    for u, d in table[1:]:
+        if (d - mono[-1][1]) * sign > 0:
+            mono.append((u, d))
+    mono.sort(key=lambda p: p[1])
+    return AxisCalibration(servo, [list(p) for p in mono],
+                           round(float(np.median(gaps)), 2) if gaps else 0.0), {
+        "used": int(keep.sum()), "dropped": int((~keep).sum()),
+        "deg_per_100us": round(float(np.polyfit(good[:, 0], good[:, 1], 1)[0] * 100), 3)}
+
+
+def calibrate(sweeps, servos, matcher, width, height, focal_px=None):
+    """GimbalCalibration from yaw and pitch sweeps; servos = {"yaw": port, "pitch": port}."""
+    focal_px, rows = measure(sweeps, matcher, width, height, focal_px)
+    axes, notes = {}, {"focal_px": round(focal_px, 1), "image_width": width,
+                       "hfov_deg": round(float(np.degrees(2 * np.arctan(width / 2 / focal_px))), 1)}
+    for axis in ("yaw", "pitch"):
+        idx = 1 if axis == "yaw" else 2
+        pts = [(r[0], r[idx], r[3]) for r in rows[axis] if r is not None]
+        axes[axis], stats = fit_axis(servos[axis], pts)
+        cross = [r[3 - idx] for r in rows[axis] if r is not None]   # the other angle, during this sweep
+        stats["unmeasured"] = sum(r is None for r in rows[axis])
+        stats["cross_axis_deg"] = [round(min(cross), 2), round(max(cross), 2)]
+        notes[axis] = stats
+    return GimbalCalibration(axes["yaw"], axes["pitch"], notes)

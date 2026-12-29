@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gimbal"
+version = "0.1.0"
+description = "Point a two-servo pan/tilt camera gimbal at yaw/pitch angles, calibrated from its own camera"
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+# calibration from the camera feed; servobench is in this repo: pip install -e ./servobench
+calibrate = ["opencv-python-headless", "aiortc", "pillow"]
+
+[project.scripts]
+gimbal = "gimbal.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

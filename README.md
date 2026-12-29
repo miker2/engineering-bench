@@ -14,6 +14,7 @@ reusable pieces are imported between projects rather than copied.
 | [camstream](camstream/README.md) | Watch, snapshot and record cameras from a browser or a script |
 | [picam](picam/README.md) | Streams a Raspberry Pi camera module over the network for camstream |
 | servobench | Camera-checked servo range and gear tests, built on camstream (below) |
+| [gimbal](gimbal/README.md) | Point a two-servo pan/tilt camera gimbal at yaw/pitch angles, calibrated from its own camera |
 | motor_tester | Arduino sketch for testing servos, DC motors and steppers (below) |
 
 ## Servo and motor test rig

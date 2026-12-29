@@ -1,0 +1,127 @@
+"""Command line for the pan/tilt gimbal.
+
+  gimbal calibrate --whep http://<host>:8889/<path>/whep --yaw-servo 2 --pitch-servo 1
+  gimbal fit SWEEP_DIR                 # redo the fit from saved frames
+  gimbal point 30 -10                  # yaw 30 deg left, pitch 10 deg down
+  gimbal show                          # print the calibration
+"""
+
+import argparse
+import datetime
+import sys
+from pathlib import Path
+
+from .calibration import DEFAULT_PATH, GimbalCalibration
+from .control import Gimbal
+
+
+def _tester(port):
+    from servobench.arduino import MotorTester   # this repo's Arduino driver
+    return MotorTester(port)
+
+
+def _fit(sweeps, servos, args):
+    from .features import Matcher
+    from .fit import calibrate
+    h, w = next(iter(sweeps.values()))[0].image.shape
+    cal = calibrate(sweeps, servos, Matcher(), w, h, args.focal)
+    cal.notes["calibrated"] = datetime.date.today().isoformat()
+    path = cal.save(args.calibration)
+    _describe(cal)
+    print(f"\nSaved to {path}")
+
+
+def calibrate_command(args):
+    from . import sweep
+    from .feed import WhepFeed
+    feed = WhepFeed(args.whep)
+    servos = {"yaw": args.yaw_servo, "pitch": args.pitch_servo}
+    sweeps = {}
+    with _tester(args.port) as bus:
+        for axis in ("pitch", "yaw"):
+            print(f"Sweeping {axis} (SER{servos[axis]})")
+            sweeps[axis] = sweep.sweep_axis(bus, feed, servos[axis], reach=args.reach, step=args.step)
+    frames = Path(args.frames or Path(args.calibration).expanduser().parent / "last-sweep")
+    sweep.save(frames, sweeps, servos)
+    print(f"Frames saved to {frames}")
+    _fit(sweeps, servos, args)
+
+
+def fit_command(args):
+    from . import sweep
+    sweeps, servos = sweep.load(args.directory)
+    _fit(sweeps, servos, args)
+
+
+def _describe(cal):
+    n = cal.notes
+    if "focal_px" in n:
+        print(f"Camera: focal length {n['focal_px']} px at {n['image_width']} px wide "
+              f"(horizontal field of view {n['hfov_deg']} deg)")
+    for name, axis in (("yaw", cal.yaw), ("pitch", cal.pitch)):
+        lo, hi = axis.limits_deg
+        extra = n.get(name, {})
+        print(f"{name:5s} SER{axis.servo}: {lo:+.1f} .. {hi:+.1f} deg, "
+              f"{extra.get('deg_per_100us', float('nan')):+.2f} deg per 100 us, backlash {axis.backlash_deg} deg"
+              + (f", {extra['dropped']} outliers dropped" if "dropped" in extra else ""))
+
+
+def show_command(args):
+    _describe(GimbalCalibration.load(args.calibration))
+
+
+def point_command(args):
+    cal = GimbalCalibration.load(args.calibration)
+    with _tester(args.port) as bus:
+        g = Gimbal(bus, cal, anti_backlash=not args.no_anti_backlash)
+        g.centre()  # servos start released: begin from a known place
+        g.point(args.yaw, args.pitch, args.speed)
+        print(f"At yaw {args.yaw:+.1f}, pitch {args.pitch:+.1f} deg")
+        if args.hold:
+            input("Holding; press Enter to centre and release...")
+            g.centre(args.speed)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="gimbal", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--calibration", default=str(DEFAULT_PATH), help="calibration file")
+    p.add_argument("--port", default=None,
+                   help="Arduino serial port (default: $MOTOR_TESTER_PORT or /dev/ttyUSB0)")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    c = sub.add_parser("calibrate", help="sweep both axes and fit angles from the camera's view")
+    c.add_argument("--whep", required=True, help="WHEP URL of the gimbal camera's stream")
+    c.add_argument("--yaw-servo", type=int, default=2)
+    c.add_argument("--pitch-servo", type=int, default=1)
+    c.add_argument("--reach", type=int, default=500, help="us either side of 1500 (default 500)")
+    c.add_argument("--step", type=int, default=25, help="us per step (default 25)")
+    c.add_argument("--frames", help="where to keep the sweep frames")
+    c.add_argument("--focal", type=float, help="camera focal length in px, if known")
+    c.set_defaults(func=calibrate_command)
+
+    f = sub.add_parser("fit", help="fit a calibration from saved sweep frames")
+    f.add_argument("directory")
+    f.add_argument("--focal", type=float, help="camera focal length in px, if known")
+    f.set_defaults(func=fit_command)
+
+    s = sub.add_parser("show", help="print the calibration")
+    s.set_defaults(func=show_command)
+
+    pt = sub.add_parser("point", help="move to a yaw/pitch angle")
+    pt.add_argument("yaw", type=float, help="degrees, positive = left")
+    pt.add_argument("pitch", type=float, help="degrees, positive = up")
+    pt.add_argument("--speed", type=float, default=60, help="peak speed, deg/s (default 60)")
+    pt.add_argument("--hold", action="store_true", help="wait for Enter, then centre")
+    pt.add_argument("--no-anti-backlash", action="store_true")
+    pt.set_defaults(func=point_command)
+
+    args = p.parse_args(argv)
+    try:
+        args.func(args)
+    except (ValueError, FileNotFoundError, RuntimeError) as e:
+        sys.exit(f"gimbal: {e}")
+
+
+if __name__ == "__main__":
+    main()
