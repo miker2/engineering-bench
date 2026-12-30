@@ -161,6 +161,13 @@ class FitTests(unittest.TestCase):
         self.assertAlmostEqual(stats["deg_per_100us"], 10, delta=0.1)
         self.assertAlmostEqual(axis.us_for(20), 1700, delta=3)
 
+    def test_unmeasured_ends_are_extended_along_the_slope(self):
+        pts = [(u, 0.1 * (u - 1500), 1) for u in range(1000, 1801, 25)]   # nothing measured above 1800
+        axis, stats = fit_axis(1, pts, swept_us=(1000, 2000))
+        self.assertEqual(stats["extrapolated_to_us"], [2000])
+        self.assertAlmostEqual(axis.limits_deg[1], 50, delta=0.01)
+        self.assertAlmostEqual(axis.us_for(45), 1950, delta=0.5)
+
     def test_fit_handles_a_reversed_axis(self):
         pts = [(u, -0.1 * (u - 1500), 1) for u in range(1000, 2001, 50)]
         axis, _ = fit_axis(1, pts)

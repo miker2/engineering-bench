@@ -62,12 +62,17 @@ def measure(sweeps, matcher, width, height, focal_px=None):
     return focal_px, result
 
 
-def fit_axis(servo, points, outlier_deg=3.0, degree=3):
+def fit_axis(servo, points, outlier_deg=3.0, degree=3, swept_us=None, extend_from=8):
     """AxisCalibration from (us, deg, direction) points of one axis.
 
     Points far from a smooth fit (bad feature matches) are dropped. The table
     keeps the mean of both approach directions at each pulse width; the gap
     between directions is reported as backlash.
+
+    swept_us=(lo, hi): the pulse range the axis actually moved through without
+    hitting a stop. Where frames near the ends couldn't be measured (a blank
+    ceiling, say), the table is extended there along the slope of the
+    nearest `extend_from` measured points, and the stats say so.
     """
     pts = np.array([(u, d, s) for u, d, s in points], float)
     if len(pts) < degree + 2:
@@ -92,11 +97,23 @@ def fit_axis(servo, points, outlier_deg=3.0, degree=3):
     for u, d in table[1:]:
         if (d - mono[-1][1]) * sign > 0:
             mono.append((u, d))
+    extrapolated = []
+    if swept_us is not None:
+        by_us = sorted(mono)
+        for end in (0, -1):
+            near = by_us[:extend_from] if end == 0 else by_us[-extend_from:]
+            target = swept_us[0] if end == 0 else swept_us[1]
+            if (target < by_us[0][0]) if end == 0 else (target > by_us[-1][0]):
+                slope, icpt = np.polyfit([u for u, _ in near], [d for _, d in near], 1)
+                mono.append((int(target), float(slope * target + icpt)))
+                extrapolated.append(int(target))
     mono.sort(key=lambda p: p[1])
+    stats = {"used": int(keep.sum()), "dropped": int((~keep).sum()),
+             "deg_per_100us": round(float(np.polyfit(good[:, 0], good[:, 1], 1)[0] * 100), 3)}
+    if extrapolated:
+        stats["extrapolated_to_us"] = extrapolated
     return AxisCalibration(servo, [list(p) for p in mono],
-                           round(float(np.median(gaps)), 2) if gaps else 0.0), {
-        "used": int(keep.sum()), "dropped": int((~keep).sum()),
-        "deg_per_100us": round(float(np.polyfit(good[:, 0], good[:, 1], 1)[0] * 100), 3)}
+                           round(float(np.median(gaps)), 2) if gaps else 0.0), stats
 
 
 def fit_axes(sweeps, servos, matcher, width, height, focal_px=None):
@@ -114,7 +131,8 @@ def fit_axes(sweeps, servos, matcher, width, height, focal_px=None):
         hint = (0.0, -1.0, 0.0) if axis == "yaw" else (1.0, 0.0, 0.0)   # up / right
         direction = rotation_axis([r[4] for r in good], hint)
         pts = [(r[0], turn_about(r[4], direction), r[3]) for r in good]
-        axes[axis], stats = fit_axis(servos[axis], pts)
+        swept = (min(s.us for s in sweeps[axis]), max(s.us for s in sweeps[axis]))
+        axes[axis], stats = fit_axis(servos[axis], pts, swept_us=swept)
         stats["unmeasured"] = sum(r is None for r in rows[axis])
         directions[axis] = direction
         notes[axis] = stats
