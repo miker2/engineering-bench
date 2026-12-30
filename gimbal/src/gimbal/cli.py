@@ -6,6 +6,7 @@
   gimbal show                          # print the calibration
   gimbal scan OUT --whep URL --depth-host HOST   # full-range depth scan + 3D map
   gimbal map SCAN_DIR OUT              # rebuild the 3D map from a saved scan
+  gimbal track --face-host HOST        # follow a face; neutral when there's none
 """
 
 import argparse
@@ -27,9 +28,10 @@ def _fit(sweeps, servos, args):
     from .fit import calibrate
     h, w = next(iter(sweeps.values()))[0].image.shape
     previous = None
-    if set(sweeps) != {"yaw", "pitch"}:
-        previous = GimbalCalibration.load(args.calibration)   # keep the other axis
-    cal = calibrate(sweeps, servos, Matcher(), w, h, args.focal, previous)
+    if set(sweeps) != {"yaw", "pitch"} or getattr(args, "keep_geometry", False):
+        previous = GimbalCalibration.load(args.calibration)   # keep the other axis / the geometry
+    cal = calibrate(sweeps, servos, Matcher(), w, h, args.focal, previous,
+                    keep_geometry=getattr(args, "keep_geometry", False))
     cal.notes["calibrated"] = datetime.date.today().isoformat()
     path = cal.save(args.calibration)
     _describe(cal)
@@ -108,6 +110,24 @@ def map_command(args):
     print(f"Map: {Path(args.out) / 'map.ply'}")
 
 
+def track_command(args):
+    import signal
+    from .faces import RemoteFaces
+    from .tracking import FaceTracker
+    cal = GimbalCalibration.load(args.calibration)
+    stop = []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.append(True))
+    with RemoteFaces(args.face_host, score=args.score, publish=None if args.no_overlay else "faces") as faces, _tester(args.port) as bus:
+        print(f"Tracking faces (detector on {args.face_host}); Ctrl-C to stop")
+        FaceTracker(bus, cal, faces, latency_s=args.latency, lost_after_s=args.lost_after,
+                    track_speed_dps=args.speed, return_speed_dps=args.return_speed).run(
+            should_stop=lambda: bool(stop) or not faces.alive, duration_s=args.duration)
+        if not faces.alive:
+            print(f"the face detector stopped: {faces.last_error}")
+    print("Back at neutral; servos released")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="gimbal", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -122,6 +142,8 @@ def main(argv=None):
     c.add_argument("--pitch-servo", type=int, default=1)
     c.add_argument("--axes", nargs="+", choices=("pitch", "yaw"), default=["pitch", "yaw"],
                    help="axes to sweep; the others keep their saved calibration")
+    c.add_argument("--keep-geometry", action="store_true",
+                   help="keep the saved axis directions (when the far frames are unreliable)")
     c.add_argument("--reach", type=int, default=500, help="us either side of 1500 (default 500)")
     c.add_argument("--step", type=int, default=25, help="us per step (default 25)")
     c.add_argument("--frames", help="where to keep the sweep frames")
@@ -131,6 +153,7 @@ def main(argv=None):
     f = sub.add_parser("fit", help="fit a calibration from saved sweep frames")
     f.add_argument("directory")
     f.add_argument("--focal", type=float, help="camera focal length in px, if known")
+    f.add_argument("--keep-geometry", action="store_true", help="keep the saved axis directions")
     f.set_defaults(func=fit_command)
 
     s = sub.add_parser("show", help="print the calibration")
@@ -157,6 +180,18 @@ def main(argv=None):
     mp.add_argument("scan_dir"); mp.add_argument("out")
     mp.add_argument("--voxel", type=float, default=0.01, help="voxel size in metres (default 0.01)")
     mp.set_defaults(func=map_command)
+
+    tr = sub.add_parser("track", help="keep the camera on a face; back to neutral when there's none")
+    tr.add_argument("--face-host", required=True, help="SSH host the camera is on (runs the detector)")
+    tr.add_argument("--latency", type=float, default=0.24,
+                    help="servo command to detection delay, s (measured 0.24 on the Jetson over RTSP)")
+    tr.add_argument("--no-overlay", action="store_true", help="don't publish the annotated 'faces' stream")
+    tr.add_argument("--lost-after", type=float, default=2.0, help="seconds without a face before going neutral")
+    tr.add_argument("--speed", type=float, default=90.0, help="max tracking speed, deg/s")
+    tr.add_argument("--return-speed", type=float, default=30.0, help="speed back to neutral, deg/s")
+    tr.add_argument("--score", type=float, default=0.7, help="face detection threshold")
+    tr.add_argument("--duration", type=float, help="stop after this many seconds")
+    tr.set_defaults(func=track_command)
 
     args = p.parse_args(argv)
     try:

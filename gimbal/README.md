@@ -126,6 +126,37 @@ camera, so the views have almost no baseline to triangulate from; measured
 depth does the job instead. `gimbal map SCAN_DIR OUT` rebuilds the map from
 saved frames.
 
+## Face tracking
+
+```
+gimbal track --face-host jetson-agx
+```
+
+Follows the largest face and stays on it (nearest to where it was) when
+others appear. With no face for 2 s it eases back to neutral: yaw 0,
+pitch 0, level and straight ahead. Ctrl-C (or `--duration S`) also returns
+to neutral before stopping.
+
+- **Detection runs on the camera's machine.** `face_server.py` reads the
+  camera from MediaMTX over local RTSP (hardware decode) and runs OpenCV's
+  YuNet face detector, about 14 ms a frame, 55-60 detections a second on
+  the Jetson AGX Orin. Only the face boxes cross the network (JSON lines over
+  SSH). The model is fetched from the OpenCV model zoo on first use.
+- **Overlay.** It also publishes the frames with boxes drawn on them as a
+  second stream, `faces`, next to the camera's `cam`:
+  http://jetson-agx:8889/faces/ (`--no-overlay` to skip). MediaMTX only
+  accepts publishers on known paths, so its config needs a `faces:` entry
+  under `paths:`.
+- **Latency compensation.** A face's direction is worked out using the pose
+  the gimbal had when that frame was taken, so the target stays fixed in the
+  room while the camera moves, rather than being chased through the delay.
+  Servo command to detection is about 0.24 s (`--latency`); set too low, the
+  tracker overshoots. Through the SRT/MPEG-TS path it was 0.4-0.55 s.
+- **Control.** A 50 Hz loop steers the command toward the smoothed target:
+  proportional (4 /s), capped at 90 deg/s (`--speed`), with a small deadband
+  against detection jitter, then 30 deg/s back to neutral (`--return-speed`).
+  Targets are clamped to the calibrated range.
+
 ## Modules
 
 | Module | Role |
@@ -143,6 +174,9 @@ saved frames.
 | `depth.py` | `RemoteDepth`: starts that reader over SSH and fetches frames |
 | `scan.py` | Full-range pose grid and depth + colour capture |
 | `mapping.py` | Scan -> fitted, coloured, levelled point cloud; PLY; previews |
+| `face_server.py` | Runs next to the camera: YuNet face detection, annotated stream |
+| `faces.py` | `RemoteFaces`: starts that detector over SSH and keeps the latest faces |
+| `tracking.py` | `FaceTracker`: latency-compensated face following; neutral when none |
 
 ## Tests
 

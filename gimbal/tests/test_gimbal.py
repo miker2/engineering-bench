@@ -1,5 +1,6 @@
 """Gimbal maths and control, without hardware or a camera."""
 
+import math
 import tempfile
 import unittest
 
@@ -296,6 +297,83 @@ class ScanAndMapTests(unittest.TestCase):
         kin = Kinematics(pan_axis=(0, -0.9659, -0.2588))     # leaning 15 deg
         np.testing.assert_allclose(level(np.array([kin.pan]), kin)[0], [0, 0, 1], atol=1e-9)
         np.testing.assert_allclose(level(np.array([kin.f0]), kin)[0], [1, 0, 0], atol=1e-9)
+
+
+class TrackingTests(unittest.TestCase):
+    def setUp(self):
+        from gimbal.kinematics import Kinematics
+        self.kin = Kinematics()
+
+    def test_pose_history_returns_the_pose_at_a_past_time(self):
+        from gimbal.tracking import PoseHistory
+        h = PoseHistory()
+        for t in range(10):
+            h.add(t * 0.1, (t, -t))
+        self.assertEqual(h.at(0.55), (5, -5))
+        self.assertEqual(h.at(-1), (0, 0))
+
+    def test_face_at_the_image_centre_is_where_the_camera_points(self):
+        from gimbal.tracking import face_direction
+        np.testing.assert_allclose(face_direction(self.kin, (-60, 60), (20, 10), 320, 180, 455, (640, 360)),
+                                   (20, 10), atol=1e-6)
+
+    def test_face_right_and_above_centre(self):
+        from gimbal.tracking import face_direction
+        yaw, pitch = face_direction(self.kin, (-60, 60), (0, 0), 320 + 455, 180, 455, (640, 360))
+        self.assertAlmostEqual(yaw, -45, places=5)             # right is negative yaw
+        yaw, pitch = face_direction(self.kin, (-60, 60), (0, 0), 320, 180 - 455 * math.tan(math.radians(20)), 455, (640, 360))
+        self.assertAlmostEqual(pitch, 20, places=5)            # above centre is up
+
+    def test_choose_face_keeps_following_the_same_one(self):
+        from gimbal.tracking import choose_face
+        faces = [((10, 0), 900), ((-30, 5), 4000)]
+        self.assertEqual(choose_face(faces), 1)                # largest when starting
+        self.assertEqual(choose_face(faces, previous=(12, 1)), 0)
+        self.assertIsNone(choose_face([]))
+
+    def test_follower_is_speed_limited_and_ignores_jitter(self):
+        from gimbal.tracking import Follower
+        f = Follower(gain=4, max_speed_dps=90, deadband_deg=1.0, smoothing_s=0)
+        f.set_target((50, 0), 0.02)
+        c = f.step((0, 0), 0.02)
+        self.assertAlmostEqual(c[0], 90 * 0.02)                # capped at max speed
+        g = Follower(gain=4, max_speed_dps=90, deadband_deg=1.0, smoothing_s=0)
+        g.set_target((0.5, 0), 0.02)
+        self.assertEqual(g.step((0, 0), 0.02), (0, 0))         # inside the deadband
+
+    def test_tracker_follows_a_face_then_returns_to_neutral(self):
+        from gimbal.faces import Detection
+        from gimbal.tracking import FaceTracker
+
+        class Faces:
+            latest = None
+        cal = GimbalCalibration(AxisCalibration.linear(2, 10), AxisCalibration.linear(1, 10),
+                                notes={"focal_px": 455, "image_width": 640})
+        faces = Faces()
+        tr = FaceTracker(FakeBus(), cal, faces, latency_s=0.0, lost_after_s=1.0, log=lambda *a: None)
+        tr.history.add(0.0, (0, 0)); tr.follower.target = tr.neutral
+        t = 0.0
+
+        def tick(face_yaw):
+            nonlocal t
+            t += 0.02
+            if face_yaw is None:
+                found = []
+            else:   # a face fixed in the room at face_yaw, seen from the current pose
+                found = [(320 - 455 * math.tan(math.radians(face_yaw - tr.command[0])), 180, 60, 60, 0.9)]
+            faces.latest = Detection(t, (640, 360), found)
+            speed = tr._update_target(t, 0.02)
+            tr.command = tr.follower.step(tr.command, 0.02, speed); tr.history.add(t, tr.command)
+
+        for _ in range(100):                                    # 2 s with a face 20 deg left
+            tick(20)
+        self.assertAlmostEqual(tr.command[0], 20, delta=1.0)
+        for _ in range(50):                                     # briefly lost: hold
+            tick(None)
+        self.assertAlmostEqual(tr.command[0], 20, delta=1.0)
+        for _ in range(250):                                    # gone: back to neutral
+            tick(None)
+        self.assertAlmostEqual(tr.command[0], 0, delta=1.0)
 
 
 if __name__ == "__main__":
